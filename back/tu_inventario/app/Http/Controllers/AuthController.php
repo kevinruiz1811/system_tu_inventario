@@ -19,6 +19,7 @@ class AuthController extends Controller
         $user = User::query()
             ->where(function ($query) use ($credentials) {
                 $query->where('email', $credentials['username'])
+                    ->orWhere('username', $credentials['username'])
                     ->orWhere('name', $credentials['username']);
             })
             ->first();
@@ -35,8 +36,11 @@ class AuthController extends Controller
         return response()->json([
             'token' => $token,
             'user' => [
+                'id' => $user->id,
                 'name' => $user->name,
+                'username' => $user->username,
                 'email' => $user->email,
+                'rol' => $user->rol,
             ],
         ]);
     }

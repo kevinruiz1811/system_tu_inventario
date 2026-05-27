@@ -29,16 +29,15 @@ import {
   ListItem,
   ListItemText,
   Divider,
+  Tooltip,
 } from "@mui/material";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import EditIcon from "@mui/icons-material/Edit";
+import DeleteIcon from "@mui/icons-material/Delete";
+import AddIcon from "@mui/icons-material/Add";
 import FirstPageIcon from "@mui/icons-material/FirstPage";
 import LastPageIcon from "@mui/icons-material/LastPage";
 import AddCardIcon from "@mui/icons-material/AddCard";
-import AddIcon from "@mui/icons-material/Add";
-import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
-import Inventory2Icon from "@mui/icons-material/Inventory2";
-import NoteAddIcon from "@mui/icons-material/NoteAdd";
 import { Link, useLocation } from "react-router-dom";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
@@ -50,47 +49,19 @@ import {
   formatMoney,
   totalDesdeItems,
 } from "../../utils/ventasFinance";
-import {
-  validarStockParaItems,
-  descontarStockPorVenta,
-} from "../../utils/stockMovimientos";
+import { api, extractValidationMessage } from "../../utils/api";
+import ItemsEditor, {
+  emptyItem,
+  validateItems,
+  itemsToPayload,
+} from "./ItemsEditor";
 
-const VENTAS_KEY = "ventas_credito_data";
-const CLIENTES_KEY = "clientes_data";
-const PRODUCTS_KEY = "productos_data";
-
-const defaultCreate = {
+const defaultCreate = () => ({
   cliente_id: "",
-  items: [],
+  items: [emptyItem()],
   abono_inicial: "",
-  fecha: "",
-};
-
-function makeItemProducto(producto) {
-  return {
-    _key: Math.random().toString(36).slice(2),
-    tipo: "producto",
-    producto_id: String(producto.id),
-    codigo: producto.codigo || "",
-    nombre: producto.nombre || "",
-    descripcion: producto.nombre || "",
-    cantidad: 1,
-    precio_unitario: Number(producto.precio) || 0,
-  };
-}
-
-function makeItemLibre() {
-  return {
-    _key: Math.random().toString(36).slice(2),
-    tipo: "libre",
-    producto_id: null,
-    codigo: "",
-    nombre: "",
-    descripcion: "",
-    cantidad: 1,
-    precio_unitario: 0,
-  };
-}
+  fecha: todayISO(),
+});
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -117,65 +88,60 @@ const VentasGestion = () => {
   const [openVer, setOpenVer] = useState(false);
   const [openAbono, setOpenAbono] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [createForm, setCreateForm] = useState(defaultCreate);
+  const [createForm, setCreateForm] = useState(defaultCreate());
   const [editForm, setEditForm] = useState(null);
   const [viewVenta, setViewVenta] = useState(null);
   const [abonoForm, setAbonoForm] = useState({ fecha: todayISO(), monto: "" });
+  const [saving, setSaving] = useState(false);
+
+  const refetchAll = async () => {
+    const [vData, cData, pData] = await Promise.all([
+      api.get("/ventas"),
+      api.get("/clientes"),
+      api.get("/productos"),
+    ]);
+    const normalized = (Array.isArray(vData) ? vData : []).map(normalizeVenta);
+    setItems(normalized);
+    setClientes(Array.isArray(cData) ? cData : []);
+    setProductos(Array.isArray(pData) ? pData : []);
+  };
 
   useEffect(() => {
-    const stored = localStorage.getItem(VENTAS_KEY);
-    if (!stored) {
-      setLoading(false);
-      return;
-    }
-    try {
-      let data = JSON.parse(stored);
-      if (!Array.isArray(data)) data = [];
-      const needsMigrate = data.some((v) => !Array.isArray(v.abonos));
-      const normalized = data.map(normalizeVenta);
-      setItems(normalized);
-      if (needsMigrate) {
-        localStorage.setItem(VENTAS_KEY, JSON.stringify(normalized));
+    let cancelled = false;
+    (async () => {
+      try {
+        await refetchAll();
+      } catch (err) {
+        if (!cancelled) {
+          Swal.fire({
+            icon: "error",
+            title: "No se pudo cargar la información",
+            text: extractValidationMessage(err),
+          });
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    } catch {
-      setItems([]);
-    }
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    try {
-      const c = localStorage.getItem(CLIENTES_KEY);
-      setClientes(c ? JSON.parse(c) : []);
-    } catch {
-      setClientes([]);
-    }
-  }, [location.pathname]);
-
-  const refrescarProductos = React.useCallback(() => {
-    try {
-      const raw = localStorage.getItem(PRODUCTS_KEY);
-      const data = raw ? JSON.parse(raw) : [];
-      setProductos(Array.isArray(data) ? data : []);
-    } catch {
-      setProductos([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    refrescarProductos();
-    window.addEventListener("productos:update", refrescarProductos);
-    window.addEventListener("focus", refrescarProductos);
+    })();
     return () => {
-      window.removeEventListener("productos:update", refrescarProductos);
-      window.removeEventListener("focus", refrescarProductos);
+      cancelled = true;
     };
-  }, [refrescarProductos]);
+  }, []);
 
   useEffect(() => {
-    if (loading) return;
-    localStorage.setItem(VENTAS_KEY, JSON.stringify(items));
-  }, [items, loading]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const c = await api.get("/clientes");
+        if (!cancelled) setClientes(Array.isArray(c) ? c : []);
+      } catch {
+        /* sin red, seguimos con lo que ya hay */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [location.pathname]);
 
   useEffect(() => {
     const q = searchTerm.toLowerCase();
@@ -208,10 +174,7 @@ const VentasGestion = () => {
   const handleLast = () =>
     setPage(Math.max(0, Math.ceil(filtered.length / rowsPerPage) - 1));
 
-  const totalCreate = totalDesdeItems(createForm.items);
-
   const validateCreate = () => {
-    const abonoIni = createForm.abono_inicial === "" ? 0 : Number(createForm.abono_inicial);
     if (!createForm.cliente_id || !createForm.fecha) {
       Swal.fire({
         icon: "warning",
@@ -220,107 +183,21 @@ const VentasGestion = () => {
       });
       return false;
     }
-    if (!Array.isArray(createForm.items) || createForm.items.length === 0) {
-      Swal.fire({
-        icon: "warning",
-        title: "Agrega al menos un ítem",
-        text: "La venta debe tener al menos un producto o concepto.",
-      });
+    const v = validateItems(createForm.items);
+    if (!v.ok) {
+      Swal.fire({ icon: "warning", title: "Revisa los productos", text: v.message });
       return false;
     }
-    for (const it of createForm.items) {
-      if (it.tipo === "producto" && !it.producto_id) {
-        Swal.fire({
-          icon: "warning",
-          title: "Selecciona el producto",
-          text: "Una de las líneas no tiene producto seleccionado.",
-        });
-        return false;
-      }
-      if (it.tipo === "libre" && !String(it.descripcion || "").trim()) {
-        Swal.fire({
-          icon: "warning",
-          title: "Concepto vacío",
-          text: "Las líneas libres necesitan una descripción.",
-        });
-        return false;
-      }
-      if (!(Number(it.cantidad) > 0)) {
-        Swal.fire({ icon: "warning", title: "Cantidad inválida en una línea" });
-        return false;
-      }
-      if (!(Number(it.precio_unitario) >= 0)) {
-        Swal.fire({ icon: "warning", title: "Precio inválido en una línea" });
-        return false;
-      }
-    }
-    const total = totalDesdeItems(createForm.items);
-    if (total <= 0) {
-      Swal.fire({ icon: "warning", title: "El total debe ser mayor a 0" });
-      return false;
-    }
-    if (abonoIni < 0 || abonoIni > total) {
+    const abono = createForm.abono_inicial === "" ? 0 : Number(createForm.abono_inicial);
+    if (abono < 0 || abono > v.total) {
       Swal.fire({
         icon: "warning",
         title: "Abono inicial inválido",
-        text: "Debe estar entre 0 y el total.",
-      });
-      return false;
-    }
-    const check = validarStockParaItems(createForm.items);
-    if (!check.ok) {
-      Swal.fire({
-        icon: "error",
-        title: "Stock insuficiente",
-        html: check.errores.map((e) => `• ${e}`).join("<br/>"),
+        text: "Debe estar entre 0 y el total de la venta.",
       });
       return false;
     }
     return true;
-  };
-
-  const addItemProducto = () => {
-    setCreateForm({
-      ...createForm,
-      items: [...createForm.items, { ...makeItemLibre(), tipo: "producto", producto_id: "" }],
-    });
-  };
-
-  const addItemLibre = () => {
-    setCreateForm({
-      ...createForm,
-      items: [...createForm.items, makeItemLibre()],
-    });
-  };
-
-  const removeItem = (key) => {
-    setCreateForm({
-      ...createForm,
-      items: createForm.items.filter((it) => it._key !== key),
-    });
-  };
-
-  const updateItem = (key, patch) => {
-    setCreateForm({
-      ...createForm,
-      items: createForm.items.map((it) => {
-        if (it._key !== key) return it;
-        const merged = { ...it, ...patch };
-        if (patch.producto_id !== undefined) {
-          const prod = productos.find((p) => String(p.id) === String(patch.producto_id));
-          if (prod) {
-            merged.codigo = prod.codigo || "";
-            merged.nombre = prod.nombre || "";
-            merged.descripcion = prod.nombre || "";
-            // sugerencia de precio: solo si está vacío o se acaba de cambiar producto
-            if (!merged.precio_unitario || it.producto_id !== patch.producto_id) {
-              merged.precio_unitario = Number(prod.precio) || 0;
-            }
-          }
-        }
-        return merged;
-      }),
-    });
   };
 
   const warnCupo = (clienteId, nuevoTotal, abonoIni, excludeId) => {
@@ -334,57 +211,58 @@ const VentasGestion = () => {
       Swal.fire({
         icon: "info",
         title: "Atención: cupo de crédito",
-        html: `La deuda total estimada del cliente (<b>${formatMoney(otra + saldoNueva)}</b>) supera su cupo registrado (<b>${formatMoney(cupo)}</b>). Puedes continuar, pero conviene revisar el dato en <b>Clientes</b>.`,
+        html: `La deuda total estimada del cliente (<b>${formatMoney(otra + saldoNueva)}</b>) supera su cupo registrado (<b>${formatMoney(cupo)}</b>). Puedes continuar, pero conviene revisar.`,
       });
     }
   };
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
     if (!validateCreate()) return;
     const total = totalDesdeItems(createForm.items);
     const abonoIni = createForm.abono_inicial === "" ? 0 : Number(createForm.abono_inicial);
     warnCupo(createForm.cliente_id, total, abonoIni, null);
-    const abonos =
-      abonoIni > 0
-        ? [{ id: Date.now(), fecha: createForm.fecha, monto: abonoIni }]
-        : [];
-    const ventaId = Date.now();
-    const row = normalizeVenta({
-      id: ventaId,
-      cliente_id: createForm.cliente_id,
-      items: createForm.items.map((it) => ({
-        ...it,
-        id: undefined, // se regenera dentro de normalizeItem
-      })),
-      fecha: createForm.fecha,
-      abonos,
-    });
-    // Descontar del catálogo
-    descontarStockPorVenta(row.items);
-    refrescarProductos();
-    setItems([row, ...items]);
-    setOpenCreate(false);
-    setCreateForm(defaultCreate);
-    Swal.fire({
-      icon: "success",
-      title: "Venta registrada",
-      toast: true,
-      position: "top-end",
-      timer: 2200,
-      showConfirmButton: false,
-    });
+    setSaving(true);
+    try {
+      const payload = {
+        cliente_id: Number(createForm.cliente_id),
+        fecha: createForm.fecha,
+        abono_inicial: abonoIni > 0 ? abonoIni : 0,
+        items: itemsToPayload(createForm.items),
+      };
+      await api.post("/ventas", payload);
+      // Re-fetch productos + ventas para reflejar el descuento de stock.
+      await refetchAll();
+      setOpenCreate(false);
+      setCreateForm(defaultCreate());
+      Swal.fire({
+        icon: "success",
+        title: "Venta registrada",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo registrar la venta",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const validateEdit = () => {
     if (!editForm) return false;
-    const pagado = sumAbonos(editForm.abonos);
+    const total = Number(editForm.valor_total);
     if (!editForm.cliente_id || !editForm.fecha) {
       Swal.fire({ icon: "warning", title: "Completa cliente y fecha." });
       return false;
     }
-    // Las ventas legacy (sin items) sí permiten editar valor_total y descripción.
     if (!editForm.hasItems) {
-      const total = Number(editForm.valor_total);
+      // Solo se valida valor_total si la venta no tiene items
+      const pagado = sumAbonos(editForm.abonos);
       if (Number.isNaN(total) || total <= 0) {
         Swal.fire({ icon: "warning", title: "Valor total inválido" });
         return false;
@@ -401,34 +279,78 @@ const VentasGestion = () => {
     return true;
   };
 
-  const handleEditSave = () => {
+  const handleEditSave = async () => {
     if (!validateEdit() || !editForm) return;
-    const original = items.find((v) => v.id === editForm.id);
-    if (!original) return;
-    const total = editForm.hasItems ? original.valor_total : Number(editForm.valor_total);
-    warnCupo(editForm.cliente_id, total, 0, editForm.id);
-    // Preservamos items y abonos del original, solo cambiamos cliente_id, fecha
-    // (y descripción/valor_total si es venta legacy sin items).
-    const updated = normalizeVenta({
-      ...original,
-      cliente_id: editForm.cliente_id,
-      fecha: editForm.fecha,
-      descripcion: editForm.hasItems ? original.descripcion : editForm.descripcion,
-      valor_total: editForm.hasItems ? undefined : editForm.valor_total,
-      items: editForm.hasItems ? original.items : [],
-      abonos: original.abonos,
+    setSaving(true);
+    try {
+      const payload = {
+        cliente_id: Number(editForm.cliente_id),
+        fecha: editForm.fecha,
+      };
+      if (!editForm.hasItems) {
+        payload.descripcion = editForm.descripcion;
+        payload.valor_total = Number(editForm.valor_total);
+      }
+      const updated = await api.put(`/ventas/${editForm.id}`, payload);
+      const norm = normalizeVenta(updated);
+      setItems((prev) => prev.map((v) => (v.id === norm.id ? norm : v)));
+      setOpenEdit(false);
+      setEditForm(null);
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo actualizar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCancelarVenta = async (v) => {
+    const tieneItems = (v.items?.length || 0) > 0;
+    const ok = await Swal.fire({
+      icon: "warning",
+      title: "¿Cancelar esta venta?",
+      html: tieneItems
+        ? `Se eliminará la venta <b>y se devolverá el stock</b> de los productos vendidos. Esta acción no se puede deshacer.`
+        : `Se eliminará la venta. Esta acción no se puede deshacer.`,
+      showCancelButton: true,
+      confirmButtonText: "Sí, cancelar venta",
+      cancelButtonText: "Volver",
+      confirmButtonColor: "#d33",
     });
-    setItems(items.map((v) => (v.id === updated.id ? updated : v)));
-    setOpenEdit(false);
-    setEditForm(null);
+    if (!ok.isConfirmed) return;
+    setSaving(true);
+    try {
+      await api.del(`/ventas/${v.id}`);
+      await refetchAll();
+      setOpenVer(false);
+      Swal.fire({
+        icon: "success",
+        title: "Venta cancelada",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo cancelar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const openDetalle = (v) => {
-    setViewVenta({ ...v, abonos: [...(v.abonos || [])] });
+    setViewVenta({ ...v, abonos: [...(v.abonos || [])], items: [...(v.items || [])] });
     setOpenVer(true);
   };
 
-  const handleRegistrarAbono = () => {
+  const handleRegistrarAbono = async () => {
     const monto = Number(abonoForm.monto);
     if (!abonoForm.fecha || !viewVenta) {
       Swal.fire({ icon: "warning", title: "Indica fecha y monto del abono." });
@@ -449,27 +371,51 @@ const VentasGestion = () => {
       });
       return;
     }
-    const nuevo = {
-      ...actual,
-      abonos: [...(actual.abonos || []), { id: Date.now(), fecha: abonoForm.fecha, monto }],
-    };
-    const norm = normalizeVenta(nuevo);
-    setItems(items.map((i) => (i.id === norm.id ? norm : i)));
-    setViewVenta(norm);
-    setOpenAbono(false);
-    setAbonoForm({ fecha: todayISO(), monto: "" });
-    Swal.fire({
-      icon: "success",
-      title: "Abono registrado",
-      toast: true,
-      position: "top-end",
-      timer: 2200,
-      showConfirmButton: false,
-    });
+    setSaving(true);
+    try {
+      const resp = await api.post(`/ventas/${viewVenta.id}/abonos`, {
+        fecha: abonoForm.fecha,
+        monto,
+      });
+      const norm = normalizeVenta(resp.venta);
+      setItems((prev) => prev.map((i) => (i.id === norm.id ? norm : i)));
+      setViewVenta(norm);
+      setOpenAbono(false);
+      setAbonoForm({ fecha: todayISO(), monto: "" });
+      Swal.fire({
+        icon: "success",
+        title: "Abono registrado",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo registrar el abono",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const abonosOrdenados = (abonos) =>
     [...(abonos || [])].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+
+  const openModalCreate = async () => {
+    // Refresca productos/clientes al abrir el modal: trae el stock más reciente.
+    try {
+      const [c, p] = await Promise.all([api.get("/clientes"), api.get("/productos")]);
+      setClientes(Array.isArray(c) ? c : []);
+      setProductos(Array.isArray(p) ? p : []);
+    } catch {
+      /* sin red, seguimos */
+    }
+    setCreateForm(defaultCreate());
+    setOpenCreate(true);
+  };
 
   return (
     <Box p={{ xs: 2, sm: 4 }}>
@@ -506,16 +452,7 @@ const VentasGestion = () => {
           variant="contained"
           color="primary"
           startIcon={<AddCardIcon />}
-          onClick={() => {
-            try {
-              const c = localStorage.getItem(CLIENTES_KEY);
-              setClientes(c ? JSON.parse(c) : []);
-            } catch {
-              setClientes([]);
-            }
-            setCreateForm({ ...defaultCreate, fecha: todayISO() });
-            setOpenCreate(true);
-          }}
+          onClick={openModalCreate}
         >
           Registrar venta
         </Button>
@@ -534,8 +471,13 @@ const VentasGestion = () => {
       {clientes.length === 0 && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           Aún no hay clientes en el catálogo.{" "}
-          <Link to="/clientes">Registra al menos un cliente</Link> para vincular ventas y
-          validar cupos.
+          <Link to="/clientes">Registra al menos un cliente</Link>.
+        </Alert>
+      )}
+      {productos.length === 0 && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Aún no hay productos en el inventario.{" "}
+          <Link to="/inventario">Crea productos</Link> para poder asociarlos a una venta y que el stock se descuente automáticamente.
         </Alert>
       )}
 
@@ -596,7 +538,7 @@ const VentasGestion = () => {
                                 valor_total: v.valor_total,
                                 fecha: v.fecha,
                                 abonos: [...(v.abonos || [])],
-                                hasItems: Array.isArray(v.items) && v.items.length > 0,
+                                hasItems: (v.items?.length || 0) > 0,
                               });
                               setOpenEdit(true);
                             }}
@@ -635,6 +577,7 @@ const VentasGestion = () => {
         </IconButton>
       </Box>
 
+      {/* CREAR VENTA */}
       <Dialog
         open={openCreate}
         onClose={() => setOpenCreate(false)}
@@ -642,7 +585,7 @@ const VentasGestion = () => {
         maxWidth="md"
       >
         <DialogTitle>Nueva venta a crédito</DialogTitle>
-        <DialogContent dividers>
+        <DialogContent>
           <FormControl fullWidth margin="dense" required>
             <InputLabel id="cli-venta">Cliente</InputLabel>
             <Select
@@ -664,211 +607,60 @@ const VentasGestion = () => {
             </Select>
           </FormControl>
 
-          <Box sx={{ mt: 2 }}>
-            <Stack
-              direction="row"
-              justifyContent="space-between"
-              alignItems="center"
-              sx={{ mb: 1 }}
-            >
-              <Typography variant="subtitle2" fontWeight={700}>
-                Items de la venta
-              </Typography>
-              <Stack direction="row" spacing={1}>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<Inventory2Icon />}
-                  onClick={addItemProducto}
-                  disabled={productos.length === 0}
-                >
-                  Producto
-                </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<NoteAddIcon />}
-                  onClick={addItemLibre}
-                >
-                  Concepto libre
-                </Button>
-              </Stack>
-            </Stack>
-
-            {createForm.items.length === 0 && (
-              <Alert severity="info" variant="outlined" sx={{ mb: 1 }}>
-                Agrega al menos un producto del catálogo o un concepto libre
-                (servicio, domicilio, etc.) para esta venta.
-              </Alert>
-            )}
-
-            {productos.length === 0 && (
-              <Alert severity="warning" variant="outlined" sx={{ mb: 1 }}>
-                No tienes productos en el catálogo. Puedes seguir vendiendo con
-                <b> conceptos libres</b>, o ir a <Link to="/inventario">Inventario</Link>
-                {" "}a crear productos para descuento automático de stock.
-              </Alert>
-            )}
-
-            <Stack spacing={1.5}>
-              {createForm.items.map((it) => {
-                const subtotal =
-                  (Number(it.cantidad) || 0) * (Number(it.precio_unitario) || 0);
-                const isProducto = it.tipo === "producto";
-                const productoSel = isProducto
-                  ? productos.find((p) => String(p.id) === String(it.producto_id))
-                  : null;
-                const stockDisp = productoSel ? Number(productoSel.cantidad) || 0 : null;
-                const excedeStock =
-                  isProducto && stockDisp != null && Number(it.cantidad) > stockDisp;
-                return (
-                  <Paper
-                    key={it._key}
-                    variant="outlined"
-                    sx={{ p: 1.5, borderRadius: 2, bgcolor: "background.default" }}
-                  >
-                    <Stack
-                      direction={{ xs: "column", sm: "row" }}
-                      spacing={1}
-                      alignItems={{ xs: "stretch", sm: "center" }}
-                    >
-                      {isProducto ? (
-                        <FormControl size="small" sx={{ flex: 2, minWidth: 200 }}>
-                          <InputLabel>Producto</InputLabel>
-                          <Select
-                            label="Producto"
-                            value={it.producto_id || ""}
-                            onChange={(e) =>
-                              updateItem(it._key, { producto_id: e.target.value })
-                            }
-                          >
-                            {productos.map((p) => (
-                              <MenuItem key={p.id} value={String(p.id)}>
-                                {p.nombre}
-                                {p.codigo ? ` (${p.codigo})` : ""} — stock: {p.cantidad ?? 0}
-                              </MenuItem>
-                            ))}
-                          </Select>
-                        </FormControl>
-                      ) : (
-                        <TextField
-                          size="small"
-                          label="Descripción"
-                          value={it.descripcion}
-                          onChange={(e) =>
-                            updateItem(it._key, { descripcion: e.target.value })
-                          }
-                          sx={{ flex: 2, minWidth: 200 }}
-                        />
-                      )}
-                      <TextField
-                        size="small"
-                        label="Cant."
-                        type="number"
-                        value={it.cantidad}
-                        onChange={(e) =>
-                          updateItem(it._key, { cantidad: e.target.value })
-                        }
-                        inputProps={{ min: 1 }}
-                        sx={{ width: 90 }}
-                        error={excedeStock}
-                        helperText={
-                          excedeStock ? `Disp.: ${stockDisp}` : undefined
-                        }
-                      />
-                      <TextField
-                        size="small"
-                        label="Precio unit."
-                        type="number"
-                        value={it.precio_unitario}
-                        onChange={(e) =>
-                          updateItem(it._key, { precio_unitario: e.target.value })
-                        }
-                        sx={{ width: 130 }}
-                      />
-                      <Box
-                        sx={{
-                          minWidth: 110,
-                          textAlign: "right",
-                          fontWeight: 700,
-                          color: "text.primary",
-                        }}
-                      >
-                        {formatMoney(subtotal)}
-                      </Box>
-                      <IconButton
-                        color="error"
-                        onClick={() => removeItem(it._key)}
-                        aria-label="quitar item"
-                      >
-                        <DeleteOutlineIcon />
-                      </IconButton>
-                    </Stack>
-                  </Paper>
-                );
-              })}
-            </Stack>
-
-            <Paper
-              sx={{
-                mt: 2,
-                p: 1.5,
-                borderRadius: 2,
-                bgcolor: "primary.main",
-                color: "primary.contrastText",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <Typography variant="subtitle1" fontWeight={700}>
-                Total
-              </Typography>
-              <Typography variant="h6" fontWeight={800}>
-                {formatMoney(totalCreate)}
-              </Typography>
-            </Paper>
-          </Box>
-
-          <TextField
-            margin="dense"
-            label="Abono inicial (opcional)"
-            type="number"
-            fullWidth
-            sx={{ mt: 2 }}
-            helperText="Puedes dejarlo en 0 y registrar abonos después desde el detalle."
-            value={createForm.abono_inicial}
-            onChange={(e) =>
-              setCreateForm({ ...createForm, abono_inicial: e.target.value })
+          <ItemsEditor
+            items={createForm.items}
+            productos={productos}
+            onChange={(newItems) =>
+              setCreateForm({ ...createForm, items: newItems })
             }
           />
-          <TextField
-            margin="dense"
-            label="Fecha de la venta"
-            type="date"
-            fullWidth
-            InputLabelProps={{ shrink: true }}
-            value={createForm.fecha}
-            onChange={(e) => setCreateForm({ ...createForm, fecha: e.target.value })}
-          />
+
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 2 }}>
+            <TextField
+              margin="dense"
+              label="Abono inicial (opcional)"
+              type="number"
+              fullWidth
+              helperText="Puedes dejarlo en 0 y registrar abonos después."
+              value={createForm.abono_inicial}
+              onChange={(e) =>
+                setCreateForm({ ...createForm, abono_inicial: e.target.value })
+              }
+            />
+            <TextField
+              margin="dense"
+              label="Fecha de la venta"
+              type="date"
+              fullWidth
+              InputLabelProps={{ shrink: true }}
+              value={createForm.fecha}
+              onChange={(e) => setCreateForm({ ...createForm, fecha: e.target.value })}
+            />
+          </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenCreate(false)}>Cancelar</Button>
-          <Button onClick={handleAdd} variant="contained" disabled={clientes.length === 0}>
-            Guardar venta
+          <Button
+            onClick={handleAdd}
+            variant="contained"
+            disabled={clientes.length === 0 || saving}
+          >
+            Guardar
           </Button>
         </DialogActions>
       </Dialog>
 
+      {/* EDITAR VENTA (metadata; los items quedan inmutables) */}
       <Dialog open={openEdit} onClose={() => setOpenEdit(false)} fullWidth maxWidth="sm">
         <DialogTitle>Editar venta</DialogTitle>
         <DialogContent>
           {editForm && (
             <>
               {editForm.hasItems && (
-                <Alert severity="info" sx={{ mb: 1 }} variant="outlined">
-                  Los items y el total quedan congelados para mantener consistencia con el
-                  stock. Solo se pueden cambiar cliente y fecha.
+                <Alert severity="info" sx={{ mb: 1.5 }}>
+                  Esta venta tiene productos asociados; para cambiar los productos o las
+                  cantidades, <b>cancela la venta</b> (se devuelve el stock) y créala de nuevo.
+                  Aquí solo se permite ajustar cliente y fecha.
                 </Alert>
               )}
               <FormControl fullWidth margin="dense">
@@ -888,33 +680,34 @@ const VentasGestion = () => {
                   ))}
                 </Select>
               </FormControl>
-              <TextField
-                margin="dense"
-                label="Descripción"
-                fullWidth
-                multiline
-                minRows={2}
-                value={editForm.descripcion}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, descripcion: e.target.value })
-                }
-                disabled={editForm.hasItems}
-              />
-              <TextField
-                margin="dense"
-                label="Valor total"
-                type="number"
-                fullWidth
-                value={editForm.valor_total}
-                onChange={(e) =>
-                  setEditForm({ ...editForm, valor_total: e.target.value })
-                }
-                disabled={editForm.hasItems}
-              />
-              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
-                Abonos registrados: {formatMoney(sumAbonos(editForm.abonos))} — edítalos desde
-                &quot;Ver&quot; (nuevos abonos o historial).
-              </Typography>
+              {!editForm.hasItems && (
+                <>
+                  <TextField
+                    margin="dense"
+                    label="Descripción"
+                    fullWidth
+                    multiline
+                    minRows={2}
+                    value={editForm.descripcion || ""}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, descripcion: e.target.value })
+                    }
+                  />
+                  <TextField
+                    margin="dense"
+                    label="Valor total"
+                    type="number"
+                    fullWidth
+                    value={editForm.valor_total}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, valor_total: e.target.value })
+                    }
+                  />
+                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+                    Abonos registrados: {formatMoney(sumAbonos(editForm.abonos))}
+                  </Typography>
+                </>
+              )}
               <TextField
                 margin="dense"
                 label="Fecha"
@@ -929,68 +722,21 @@ const VentasGestion = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenEdit(false)}>Cancelar</Button>
-          <Button onClick={handleEditSave} variant="contained">
+          <Button onClick={handleEditSave} variant="contained" disabled={saving}>
             Guardar cambios
           </Button>
         </DialogActions>
       </Dialog>
 
-      <Dialog open={openVer} onClose={() => setOpenVer(false)} fullWidth maxWidth="sm">
-        <DialogTitle>Detalle y abonos</DialogTitle>
+      {/* DETALLE VENTA */}
+      <Dialog open={openVer} onClose={() => setOpenVer(false)} fullWidth maxWidth="md">
+        <DialogTitle>Detalle de la venta</DialogTitle>
         <DialogContent>
           {viewVenta && (
             <>
               <Typography variant="subtitle2" gutterBottom>
                 {resolveClienteNombre(viewVenta, clientes)}
               </Typography>
-
-              {Array.isArray(viewVenta.items) && viewVenta.items.length > 0 ? (
-                <TableContainer
-                  component={Paper}
-                  variant="outlined"
-                  sx={{ mb: 2 }}
-                >
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Item</TableCell>
-                        <TableCell align="right">Cant.</TableCell>
-                        <TableCell align="right">Precio</TableCell>
-                        <TableCell align="right">Subtotal</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {viewVenta.items.map((it) => (
-                        <TableRow key={it.id}>
-                          <TableCell>
-                            {it.nombre || it.descripcion || "—"}
-                            {it.tipo === "libre" && (
-                              <Chip
-                                size="small"
-                                label="libre"
-                                variant="outlined"
-                                sx={{ ml: 1, height: 18, fontSize: 10 }}
-                              />
-                            )}
-                          </TableCell>
-                          <TableCell align="right">{it.cantidad}</TableCell>
-                          <TableCell align="right">
-                            {formatMoney(it.precio_unitario)}
-                          </TableCell>
-                          <TableCell align="right" sx={{ fontWeight: 700 }}>
-                            {formatMoney(it.subtotal)}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              ) : (
-                <Typography variant="body2" sx={{ mb: 1 }}>
-                  <b>Concepto:</b> {viewVenta.descripcion}
-                </Typography>
-              )}
-
               <Stack direction="row" spacing={2} flexWrap="wrap" sx={{ mb: 2 }}>
                 <Typography variant="body2">
                   <b>Total:</b> {formatMoney(viewVenta.valor_total)}
@@ -1005,6 +751,50 @@ const VentasGestion = () => {
                   <b>Fecha venta:</b> {viewVenta.fecha}
                 </Typography>
               </Stack>
+
+              <Divider sx={{ my: 1 }} />
+              <Typography variant="subtitle2" gutterBottom>
+                Productos / conceptos
+              </Typography>
+              {(viewVenta.items?.length || 0) === 0 ? (
+                <Typography variant="body2" color="text.secondary">
+                  {viewVenta.descripcion || "Sin detalle de productos (venta de descripción libre)."}
+                </Typography>
+              ) : (
+                <TableContainer component={Paper} variant="outlined" sx={{ mb: 2 }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Producto / concepto</TableCell>
+                        <TableCell align="right">Cantidad</TableCell>
+                        <TableCell align="right">Precio</TableCell>
+                        <TableCell align="right">Subtotal</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {viewVenta.items.map((it) => (
+                        <TableRow key={it.id}>
+                          <TableCell>
+                            {it.nombre}
+                            {!it.producto_id && (
+                              <Chip
+                                size="small"
+                                label="libre"
+                                sx={{ ml: 1 }}
+                                variant="outlined"
+                              />
+                            )}
+                          </TableCell>
+                          <TableCell align="right">{it.cantidad}</TableCell>
+                          <TableCell align="right">{formatMoney(it.precio_unitario)}</TableCell>
+                          <TableCell align="right">{formatMoney(it.subtotal)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              )}
+
               <Divider sx={{ my: 1 }} />
               <Typography variant="subtitle2" gutterBottom>
                 Historial de abonos
@@ -1025,7 +815,7 @@ const VentasGestion = () => {
                   ))}
                 </List>
               )}
-              <Box mt={2}>
+              <Stack direction="row" spacing={1} sx={{ mt: 2 }} flexWrap="wrap" useFlexGap>
                 <Button
                   variant="outlined"
                   disabled={getSaldo(viewVenta) <= 0}
@@ -1036,7 +826,16 @@ const VentasGestion = () => {
                 >
                   Registrar abono
                 </Button>
-              </Box>
+                <Button
+                  variant="outlined"
+                  color="error"
+                  startIcon={<DeleteIcon />}
+                  onClick={() => handleCancelarVenta(viewVenta)}
+                  disabled={saving}
+                >
+                  Cancelar venta
+                </Button>
+              </Stack>
             </>
           )}
         </DialogContent>
@@ -1045,6 +844,7 @@ const VentasGestion = () => {
         </DialogActions>
       </Dialog>
 
+      {/* ABONO */}
       <Dialog open={openAbono} onClose={() => setOpenAbono(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Nuevo abono</DialogTitle>
         <DialogContent>
@@ -1073,7 +873,7 @@ const VentasGestion = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenAbono(false)}>Cancelar</Button>
-          <Button variant="contained" onClick={handleRegistrarAbono}>
+          <Button variant="contained" onClick={handleRegistrarAbono} disabled={saving}>
             Registrar
           </Button>
         </DialogActions>

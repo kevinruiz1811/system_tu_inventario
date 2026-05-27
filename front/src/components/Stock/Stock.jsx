@@ -26,9 +26,10 @@ import LastPageIcon from "@mui/icons-material/LastPage";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { Chip, Tooltip, Stack } from "@mui/material";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
+import Swal from "sweetalert2";
 import ExistenciasResumen from "../existencias/ExistenciasResumen";
+import { api, extractValidationMessage } from "../../utils/api";
 
-const PRODUCTS_KEY = "productos_data";
 const UMBRAL_FALLBACK = 5;
 
 function resolveMinimo(row, productos) {
@@ -50,8 +51,6 @@ function estadoStock(row, productos) {
   return { label: "OK", color: "success", min: minimo };
 }
 
-const LOCAL_STORAGE_KEY = "stock_data";
-
 const defaultStock = {
   id: null,
   nombre: "",
@@ -66,16 +65,6 @@ export const StockGestion = () => {
   const [productos, setProductos] = useState([]);
   const [filteredStock, setFilteredStock] = useState([]);
   const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(PRODUCTS_KEY);
-      const data = raw ? JSON.parse(raw) : [];
-      setProductos(Array.isArray(data) ? data : []);
-    } catch {
-      setProductos([]);
-    }
-  }, []);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(5);
   const [open, setOpen] = useState(false);
@@ -84,132 +73,150 @@ export const StockGestion = () => {
   const [openVer, setOpenVer] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [formStock, setFormStock] = useState(defaultStock);
+  const [saving, setSaving] = useState(false);
 
-  const [loaded, setLoaded] = useState(false);
-
-  // Cargar stock desde localStorage
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (stored) {
-        const data = JSON.parse(stored);
-        if (Array.isArray(data)) {
-          setStock(data);
-          setFilteredStock(data);
-        }
+    let cancelled = false;
+    (async () => {
+      try {
+        const [stockData, productosData] = await Promise.all([
+          api.get("/stock"),
+          api.get("/productos"),
+        ]);
+        if (cancelled) return;
+        const sl = Array.isArray(stockData) ? stockData : [];
+        setStock(sl);
+        setFilteredStock(sl);
+        setProductos(Array.isArray(productosData) ? productosData : []);
+      } catch (err) {
+        Swal.fire({
+          icon: "error",
+          title: "No se pudo cargar existencias",
+          text: extractValidationMessage(err),
+        });
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    } catch {
-      // ignore
-    }
-    setLoaded(true);
-    setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Guardar stock en localStorage cuando cambian
-  useEffect(() => {
-    if (!loaded) return;
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(stock));
-  }, [stock, loaded]);
-
-  // Filtrar stock según búsqueda
   useEffect(() => {
     setFilteredStock(
       stock.filter(
         (item) =>
-          item.nombre.toLowerCase().includes(searchTerm) ||
-          item.codigo.toLowerCase().includes(searchTerm) ||
-          item.categoria.toLowerCase().includes(searchTerm),
+          String(item.nombre || "").toLowerCase().includes(searchTerm) ||
+          String(item.codigo || "").toLowerCase().includes(searchTerm) ||
+          String(item.categoria || "").toLowerCase().includes(searchTerm),
       ),
     );
     setPage(0);
   }, [searchTerm, stock]);
 
-  const handleChangePage = (event, newPage) => {
-    setPage(newPage);
-  };
-
+  const handleChangePage = (event, newPage) => setPage(newPage);
   const handleChangeRowsPerPage = (event) => {
     setRowsPerPage(+event.target.value);
     setPage(0);
   };
-
-  const handleFirstPageButtonClick = () => {
-    setPage(0);
-  };
-
-  const handleLastPageButtonClick = () => {
+  const handleFirstPageButtonClick = () => setPage(0);
+  const handleLastPageButtonClick = () =>
     setPage(Math.max(0, Math.ceil(filteredStock.length / rowsPerPage) - 1));
-  };
 
   const handleOpen = () => {
     setFormStock(defaultStock);
     setOpen(true);
   };
-
   const handleClose = () => {
     setOpen(false);
     setFormStock(defaultStock);
   };
-
   const handleOpenEditar = (stockId) => {
     const item = stock.find((p) => p.id === stockId);
     setFormStock(item || defaultStock);
     setSelectedStockId(stockId);
     setOpenEditar(true);
   };
-
   const handleCloseEditar = () => {
     setOpenEditar(false);
     setSelectedStockId(null);
     setFormStock(defaultStock);
   };
-
   const handleOpenVer = (stockId) => {
     const item = stock.find((p) => p.id === stockId);
     setFormStock(item || defaultStock);
     setOpenVer(true);
   };
-
   const handleCloseVer = () => {
     setOpenVer(false);
     setFormStock(defaultStock);
   };
 
   const handleSearchChange = (event) => {
-    const value = event.target.value.toLowerCase();
-    setSearchTerm(value);
+    setSearchTerm(event.target.value.toLowerCase());
   };
 
-  // CRUD
   const handleFormChange = (e) => {
     setFormStock({ ...formStock, [e.target.name]: e.target.value });
   };
 
-  const handleAddStock = () => {
+  const buildPayload = () => ({
+    nombre: formStock.nombre,
+    codigo: formStock.codigo,
+    categoria: formStock.categoria,
+    cantidad: Number(formStock.cantidad),
+    precio: Number(formStock.precio),
+  });
+
+  const handleAddStock = async () => {
     if (
       !formStock.nombre ||
       !formStock.codigo ||
       !formStock.categoria ||
-      !formStock.cantidad ||
-      !formStock.precio
+      formStock.cantidad === "" ||
+      formStock.precio === ""
     ) {
+      Swal.fire({
+        icon: "warning",
+        title: "Campos incompletos",
+        text: "Completa todos los campos.",
+      });
       return;
     }
-    const newStock = {
-      ...formStock,
-      id: Date.now(),
-    };
-    setStock([newStock, ...stock]);
-    handleClose();
+    setSaving(true);
+    try {
+      const created = await api.post("/stock", buildPayload());
+      setStock((prev) => [created, ...prev]);
+      handleClose();
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo crear",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleEditStock = () => {
-    setStock(
-      stock.map((p) =>
-        p.id === selectedStockId ? { ...formStock, id: selectedStockId } : p
-      )
-    );
-    handleCloseEditar();
+  const handleEditStock = async () => {
+    setSaving(true);
+    try {
+      const updated = await api.put(`/stock/${selectedStockId}`, buildPayload());
+      setStock((prev) =>
+        prev.map((p) => (p.id === selectedStockId ? updated : p)),
+      );
+      handleCloseEditar();
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo actualizar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -334,117 +341,40 @@ export const StockGestion = () => {
         </IconButton>
       </Box>
 
-      {/* Modal Registrar Stock */}
       <Dialog open={open} onClose={handleClose} fullWidth maxWidth="sm">
         <DialogTitle>Registrar Stock</DialogTitle>
         <DialogContent>
-          <TextField
-            margin="dense"
-            label="Nombre"
-            name="nombre"
-            fullWidth
-            value={formStock.nombre}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Código"
-            name="codigo"
-            fullWidth
-            value={formStock.codigo}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Categoría"
-            name="categoria"
-            fullWidth
-            value={formStock.categoria}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Cantidad"
-            name="cantidad"
-            type="number"
-            fullWidth
-            value={formStock.cantidad}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Precio"
-            name="precio"
-            type="number"
-            fullWidth
-            value={formStock.precio}
-            onChange={handleFormChange}
-          />
+          <TextField margin="dense" label="Nombre" name="nombre" fullWidth value={formStock.nombre} onChange={handleFormChange} />
+          <TextField margin="dense" label="Código" name="codigo" fullWidth value={formStock.codigo} onChange={handleFormChange} />
+          <TextField margin="dense" label="Categoría" name="categoria" fullWidth value={formStock.categoria} onChange={handleFormChange} />
+          <TextField margin="dense" label="Cantidad" name="cantidad" type="number" fullWidth value={formStock.cantidad} onChange={handleFormChange} />
+          <TextField margin="dense" label="Precio" name="precio" type="number" fullWidth value={formStock.precio} onChange={handleFormChange} />
         </DialogContent>
         <DialogActions>
           <Button onClick={handleClose}>Cancelar</Button>
-          <Button onClick={handleAddStock} variant="contained" color="primary">
+          <Button onClick={handleAddStock} variant="contained" color="primary" disabled={saving}>
             Guardar
           </Button>
         </DialogActions>
       </Dialog>
 
-      {/* Modal Editar Stock */}
       <Dialog open={openEditar} onClose={handleCloseEditar} fullWidth maxWidth="sm">
         <DialogTitle>Editar Stock</DialogTitle>
         <DialogContent>
-          <TextField
-            margin="dense"
-            label="Nombre"
-            name="nombre"
-            fullWidth
-            value={formStock.nombre}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Código"
-            name="codigo"
-            fullWidth
-            value={formStock.codigo}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Categoría"
-            name="categoria"
-            fullWidth
-            value={formStock.categoria}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Cantidad"
-            name="cantidad"
-            type="number"
-            fullWidth
-            value={formStock.cantidad}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Precio"
-            name="precio"
-            type="number"
-            fullWidth
-            value={formStock.precio}
-            onChange={handleFormChange}
-          />
+          <TextField margin="dense" label="Nombre" name="nombre" fullWidth value={formStock.nombre} onChange={handleFormChange} />
+          <TextField margin="dense" label="Código" name="codigo" fullWidth value={formStock.codigo} onChange={handleFormChange} />
+          <TextField margin="dense" label="Categoría" name="categoria" fullWidth value={formStock.categoria} onChange={handleFormChange} />
+          <TextField margin="dense" label="Cantidad" name="cantidad" type="number" fullWidth value={formStock.cantidad} onChange={handleFormChange} />
+          <TextField margin="dense" label="Precio" name="precio" type="number" fullWidth value={formStock.precio} onChange={handleFormChange} />
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseEditar}>Cancelar</Button>
-          <Button onClick={handleEditStock} variant="contained" color="primary">
+          <Button onClick={handleEditStock} variant="contained" color="primary" disabled={saving}>
             Guardar Cambios
           </Button>
         </DialogActions>
       </Dialog>
 
-      {/* Modal Ver Stock */}
       <Dialog open={openVer} onClose={handleCloseVer} fullWidth maxWidth="sm">
         <DialogTitle>Detalle del Stock</DialogTitle>
         <DialogContent>

@@ -65,9 +65,6 @@ export default function ExistenciasResumen({ stockList }) {
           <RouterLink to="/reportes" style={{ color: "inherit" }}>
             Reportes
           </RouterLink>
-          <RouterLink to="/inventario?tab=0" style={{ color: "inherit" }}>
-            Catálogo
-          </RouterLink>
         </Stack>
       </Stack>
       <Stack direction="row" flexWrap="wrap" gap={1} useFlexGap>

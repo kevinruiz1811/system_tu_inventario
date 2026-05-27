@@ -19,6 +19,7 @@ import PeopleIcon from "@mui/icons-material/People";
 import LogoutIcon from "@mui/icons-material/Logout";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Logo from "../../assets/SurtiHogarAzul.png";
+import { api, clearAuth } from "../../utils/api";
 
 export const SIDEBAR_WIDTH = 248;
 
@@ -41,8 +42,13 @@ function SidebarContent({ onNavigate }) {
   const navigate = useNavigate();
   const theme = useTheme();
 
-  const handleLogout = () => {
-    localStorage.removeItem("access_token");
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Si el token ya estaba inválido o no hay red, igual cerramos sesión localmente.
+    }
+    clearAuth();
     localStorage.removeItem("rol");
     localStorage.removeItem("sidebar");
     navigate("/", { replace: true });

@@ -24,15 +24,11 @@ import EditIcon from "@mui/icons-material/Edit";
 import FirstPageIcon from "@mui/icons-material/FirstPage";
 import LastPageIcon from "@mui/icons-material/LastPage";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
-import AddIcon from "@mui/icons-material/Add";
-import RemoveIcon from "@mui/icons-material/Remove";
 import { Chip, Stack, Tooltip } from "@mui/material";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
+import ExistenciasResumen from "../existencias/ExistenciasResumen";
 import Swal from "sweetalert2";
-import { formatMoney } from "../../utils/ventasFinance";
-
-const LOCAL_STORAGE_KEY = "productos_data";
-const LEGACY_STOCK_KEY = "stock_data";
+import { api, extractValidationMessage } from "../../utils/api";
 
 const defaultProduct = {
   id: null,
@@ -53,52 +49,6 @@ function stockEstado(producto) {
   return { label: "OK", color: "success" };
 }
 
-/** Mezcla productos del catálogo viejo (stock_data) en productos_data una sola vez. */
-function migrarLegacyStock() {
-  try {
-    const legacyRaw = localStorage.getItem(LEGACY_STOCK_KEY);
-    if (!legacyRaw) return null;
-    const legacy = JSON.parse(legacyRaw);
-    if (!Array.isArray(legacy) || legacy.length === 0) {
-      localStorage.removeItem(LEGACY_STOCK_KEY);
-      return null;
-    }
-    const currentRaw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    const current = currentRaw ? JSON.parse(currentRaw) : [];
-    const byCode = new Map();
-    for (const p of current) {
-      if (p && p.codigo) byCode.set(String(p.codigo), p);
-    }
-    let added = 0;
-    let mergedQty = 0;
-    for (const row of legacy) {
-      const code = row.codigo ? String(row.codigo) : null;
-      if (code && byCode.has(code)) {
-        const existing = byCode.get(code);
-        existing.cantidad =
-          (Number(existing.cantidad) || 0) + (Number(row.cantidad) || 0);
-        mergedQty += 1;
-      } else {
-        current.push({
-          id: row.id ?? Date.now() + Math.random(),
-          nombre: row.nombre || "",
-          codigo: row.codigo || "",
-          categoria: row.categoria || "",
-          cantidad: row.cantidad ?? "",
-          precio: row.precio ?? "",
-          stock_minimo: row.stock_minimo ?? "5",
-        });
-        added += 1;
-      }
-    }
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(current));
-    localStorage.removeItem(LEGACY_STOCK_KEY);
-    return { added, mergedQty };
-  } catch {
-    return null;
-  }
-}
-
 export const ProductsGestion = () => {
   const [productos, setProductos] = useState([]);
   const [filteredProductos, setFilteredProductos] = useState([]);
@@ -111,115 +61,101 @@ export const ProductsGestion = () => {
   const [openVer, setOpenVer] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [formProduct, setFormProduct] = useState(defaultProduct);
-  const [loaded, setLoaded] = useState(false);
-  const [openMovimiento, setOpenMovimiento] = useState(null); // { tipo: 'entrada'|'salida', producto }
-  const [movimientoForm, setMovimientoForm] = useState({ cantidad: "", nota: "" });
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    const migration = migrarLegacyStock();
-    try {
-      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (stored) {
-        const data = JSON.parse(stored);
-        if (Array.isArray(data)) {
-          setProductos(data);
-          setFilteredProductos(data);
-        }
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await api.get("/productos");
+        if (cancelled) return;
+        const list = Array.isArray(data) ? data : [];
+        setProductos(list);
+        setFilteredProductos(list);
+      } catch (err) {
+        Swal.fire({
+          icon: "error",
+          title: "No se pudieron cargar productos",
+          text: extractValidationMessage(err),
+        });
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    } catch {
-      // ignore
-    }
-    setLoaded(true);
-    setLoading(false);
-    if (migration && (migration.added > 0 || migration.mergedQty > 0)) {
-      Swal.fire({
-        icon: "info",
-        title: "Datos antiguos migrados",
-        html: `Se unificó tu antigua sección de Existencias en el catálogo de productos.<br/><br/>
-              <b>${migration.added}</b> productos nuevos importados.<br/>
-              <b>${migration.mergedQty}</b> productos existentes recibieron cantidad sumada.`,
-      });
-    }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
-
-  useEffect(() => {
-    if (!loaded) return;
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(productos));
-  }, [productos, loaded]);
 
   useEffect(() => {
     setFilteredProductos(
       productos.filter(
         (producto) =>
-          producto.nombre.toLowerCase().includes(searchTerm) ||
-          producto.codigo.toLowerCase().includes(searchTerm) ||
-          producto.categoria.toLowerCase().includes(searchTerm),
+          String(producto.nombre || "").toLowerCase().includes(searchTerm) ||
+          String(producto.codigo || "").toLowerCase().includes(searchTerm) ||
+          String(producto.categoria || "").toLowerCase().includes(searchTerm),
       ),
     );
     setPage(0);
   }, [searchTerm, productos]);
 
-  const handleChangePage = (event, newPage) => {
-    setPage(newPage);
-  };
-
+  const handleChangePage = (event, newPage) => setPage(newPage);
   const handleChangeRowsPerPage = (event) => {
     setRowsPerPage(+event.target.value);
     setPage(0);
   };
-
-  const handleFirstPageButtonClick = () => {
-    setPage(0);
-  };
-
-  const handleLastPageButtonClick = () => {
+  const handleFirstPageButtonClick = () => setPage(0);
+  const handleLastPageButtonClick = () =>
     setPage(Math.max(0, Math.ceil(filteredProductos.length / rowsPerPage) - 1));
-  };
 
   const handleOpen = () => {
     setFormProduct(defaultProduct);
     setOpen(true);
   };
-
   const handleClose = () => {
     setOpen(false);
     setFormProduct(defaultProduct);
   };
-
   const handleOpenEditar = (productId) => {
     const prod = productos.find((p) => p.id === productId);
     setFormProduct(prod || defaultProduct);
     setSelectedProductId(productId);
     setOpenEditar(true);
   };
-
   const handleCloseEditar = () => {
     setOpenEditar(false);
     setSelectedProductId(null);
     setFormProduct(defaultProduct);
   };
-
   const handleOpenVer = (productId) => {
     const prod = productos.find((p) => p.id === productId);
     setFormProduct(prod || defaultProduct);
     setOpenVer(true);
   };
-
   const handleCloseVer = () => {
     setOpenVer(false);
     setFormProduct(defaultProduct);
   };
-
   const handleSearchChange = (event) => {
-    const value = event.target.value.toLowerCase();
-    setSearchTerm(value);
+    setSearchTerm(event.target.value.toLowerCase());
   };
-
   const handleFormChange = (e) => {
     setFormProduct({ ...formProduct, [e.target.name]: e.target.value });
   };
 
-  const handleAddProduct = () => {
+  const buildPayload = () => ({
+    nombre: formProduct.nombre,
+    codigo: formProduct.codigo,
+    categoria: formProduct.categoria,
+    cantidad: Number(formProduct.cantidad),
+    precio: Number(formProduct.precio),
+    stock_minimo:
+      formProduct.stock_minimo === "" || formProduct.stock_minimo == null
+        ? null
+        : Number(formProduct.stock_minimo),
+  });
+
+  const handleAddProduct = async () => {
     if (
       !formProduct.nombre ||
       !formProduct.codigo ||
@@ -234,64 +170,23 @@ export const ProductsGestion = () => {
       });
       return;
     }
-    const newProduct = {
-      ...formProduct,
-      id: Date.now(),
-    };
-    setProductos([newProduct, ...productos]);
-    handleClose();
-  };
-
-  const handleOpenMovimiento = (producto, tipo) => {
-    setOpenMovimiento({ producto, tipo });
-    setMovimientoForm({ cantidad: "", nota: "" });
-  };
-
-  const handleCloseMovimiento = () => {
-    setOpenMovimiento(null);
-    setMovimientoForm({ cantidad: "", nota: "" });
-  };
-
-  const handleSaveMovimiento = () => {
-    if (!openMovimiento) return;
-    const { producto, tipo } = openMovimiento;
-    const cant = Number(movimientoForm.cantidad);
-    if (Number.isNaN(cant) || cant <= 0) {
+    setSaving(true);
+    try {
+      const created = await api.post("/productos", buildPayload());
+      setProductos((prev) => [created, ...prev]);
+      handleClose();
+    } catch (err) {
       Swal.fire({
-        icon: "warning",
-        title: "Cantidad inválida",
-        text: "Indica un número mayor a cero.",
+        icon: "error",
+        title: "No se pudo crear",
+        text: extractValidationMessage(err),
       });
-      return;
+    } finally {
+      setSaving(false);
     }
-    const actual = Number(producto.cantidad) || 0;
-    const nueva = tipo === "entrada" ? actual + cant : actual - cant;
-    if (nueva < 0) {
-      Swal.fire({
-        icon: "warning",
-        title: "No alcanza el stock",
-        text: `Stock actual: ${actual}. No puedes registrar una salida de ${cant}.`,
-      });
-      return;
-    }
-    setProductos(
-      productos.map((p) =>
-        p.id === producto.id ? { ...p, cantidad: String(nueva) } : p,
-      ),
-    );
-    Swal.fire({
-      icon: "success",
-      title: tipo === "entrada" ? "Entrada registrada" : "Salida registrada",
-      text: `${producto.nombre}: ${actual} → ${nueva}`,
-      toast: true,
-      position: "top-end",
-      timer: 2200,
-      showConfirmButton: false,
-    });
-    handleCloseMovimiento();
   };
 
-  const handleEditProduct = () => {
+  const handleEditProduct = async () => {
     if (
       !formProduct.nombre ||
       !formProduct.codigo ||
@@ -306,18 +201,30 @@ export const ProductsGestion = () => {
       });
       return;
     }
-    setProductos(
-      productos.map((p) =>
-        p.id === selectedProductId
-          ? { ...formProduct, id: selectedProductId }
-          : p,
-      ),
-    );
-    handleCloseEditar();
+    setSaving(true);
+    try {
+      const updated = await api.put(
+        `/productos/${selectedProductId}`,
+        buildPayload(),
+      );
+      setProductos((prev) =>
+        prev.map((p) => (p.id === selectedProductId ? updated : p)),
+      );
+      handleCloseEditar();
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo actualizar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <Box p={{ xs: 2, sm: 4 }}>
+      <ExistenciasResumen stockList={productos} />
       <Box
         display="flex"
         justifyContent="space-between"
@@ -389,37 +296,17 @@ export const ProductsGestion = () => {
                           />
                         </TableCell>
                         <TableCell align="right">
-                          <Tooltip title="Sumar stock (entrada)">
-                            <IconButton
-                              color="success"
-                              size="small"
-                              onClick={() => handleOpenMovimiento(producto, "entrada")}
-                            >
-                              <AddIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title="Restar stock (salida)">
-                            <IconButton
-                              color="warning"
-                              size="small"
-                              onClick={() => handleOpenMovimiento(producto, "salida")}
-                            >
-                              <RemoveIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
                           <IconButton
                             color="primary"
-                            size="small"
                             onClick={() => handleOpenVer(producto.id)}
                           >
-                            <VisibilityIcon fontSize="small" />
+                            <VisibilityIcon />
                           </IconButton>
                           <IconButton
                             color="secondary"
-                            size="small"
                             onClick={() => handleOpenEditar(producto.id)}
                           >
-                            <EditIcon fontSize="small" />
+                            <EditIcon />
                           </IconButton>
                         </TableCell>
                       </TableRow>
@@ -460,48 +347,11 @@ export const ProductsGestion = () => {
       <Dialog open={open} onClose={handleClose} fullWidth maxWidth="sm">
         <DialogTitle>Registrar Producto</DialogTitle>
         <DialogContent>
-          <TextField
-            margin="dense"
-            label="Nombre"
-            name="nombre"
-            fullWidth
-            value={formProduct.nombre}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Código"
-            name="codigo"
-            fullWidth
-            value={formProduct.codigo}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Categoría"
-            name="categoria"
-            fullWidth
-            value={formProduct.categoria}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Cantidad"
-            name="cantidad"
-            type="number"
-            fullWidth
-            value={formProduct.cantidad}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Precio"
-            name="precio"
-            type="number"
-            fullWidth
-            value={formProduct.precio}
-            onChange={handleFormChange}
-          />
+          <TextField margin="dense" label="Nombre" name="nombre" fullWidth value={formProduct.nombre} onChange={handleFormChange} />
+          <TextField margin="dense" label="Código" name="codigo" fullWidth value={formProduct.codigo} onChange={handleFormChange} />
+          <TextField margin="dense" label="Categoría" name="categoria" fullWidth value={formProduct.categoria} onChange={handleFormChange} />
+          <TextField margin="dense" label="Cantidad" name="cantidad" type="number" fullWidth value={formProduct.cantidad} onChange={handleFormChange} />
+          <TextField margin="dense" label="Precio" name="precio" type="number" fullWidth value={formProduct.precio} onChange={handleFormChange} />
           <TextField
             margin="dense"
             label="Stock mínimo (alerta cuando baje a este valor)"
@@ -515,7 +365,7 @@ export const ProductsGestion = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={handleClose}>Cancelar</Button>
-          <Button onClick={handleAddProduct} variant="contained" color="primary">
+          <Button onClick={handleAddProduct} variant="contained" color="primary" disabled={saving}>
             Guardar
           </Button>
         </DialogActions>
@@ -524,48 +374,11 @@ export const ProductsGestion = () => {
       <Dialog open={openEditar} onClose={handleCloseEditar} fullWidth maxWidth="sm">
         <DialogTitle>Editar Producto</DialogTitle>
         <DialogContent>
-          <TextField
-            margin="dense"
-            label="Nombre"
-            name="nombre"
-            fullWidth
-            value={formProduct.nombre}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Código"
-            name="codigo"
-            fullWidth
-            value={formProduct.codigo}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Categoría"
-            name="categoria"
-            fullWidth
-            value={formProduct.categoria}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Cantidad"
-            name="cantidad"
-            type="number"
-            fullWidth
-            value={formProduct.cantidad}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Precio"
-            name="precio"
-            type="number"
-            fullWidth
-            value={formProduct.precio}
-            onChange={handleFormChange}
-          />
+          <TextField margin="dense" label="Nombre" name="nombre" fullWidth value={formProduct.nombre} onChange={handleFormChange} />
+          <TextField margin="dense" label="Código" name="codigo" fullWidth value={formProduct.codigo} onChange={handleFormChange} />
+          <TextField margin="dense" label="Categoría" name="categoria" fullWidth value={formProduct.categoria} onChange={handleFormChange} />
+          <TextField margin="dense" label="Cantidad" name="cantidad" type="number" fullWidth value={formProduct.cantidad} onChange={handleFormChange} />
+          <TextField margin="dense" label="Precio" name="precio" type="number" fullWidth value={formProduct.precio} onChange={handleFormChange} />
           <TextField
             margin="dense"
             label="Stock mínimo (alerta cuando baje a este valor)"
@@ -578,7 +391,7 @@ export const ProductsGestion = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseEditar}>Cancelar</Button>
-          <Button onClick={handleEditProduct} variant="contained" color="primary">
+          <Button onClick={handleEditProduct} variant="contained" color="primary" disabled={saving}>
             Guardar Cambios
           </Button>
         </DialogActions>
@@ -596,66 +409,6 @@ export const ProductsGestion = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseVer}>Cerrar</Button>
-        </DialogActions>
-      </Dialog>
-
-      <Dialog
-        open={!!openMovimiento}
-        onClose={handleCloseMovimiento}
-        fullWidth
-        maxWidth="xs"
-      >
-        <DialogTitle>
-          {openMovimiento?.tipo === "entrada" ? "Entrada de stock" : "Salida de stock"}
-          {openMovimiento ? ` — ${openMovimiento.producto.nombre}` : ""}
-        </DialogTitle>
-        <DialogContent>
-          {openMovimiento && (
-            <Box sx={{ mb: 2 }}>
-              <Typography variant="body2" color="text.secondary">
-                Stock actual: <b>{openMovimiento.producto.cantidad}</b>
-                {openMovimiento.producto.precio
-                  ? ` · Precio: ${formatMoney(openMovimiento.producto.precio)}`
-                  : ""}
-              </Typography>
-            </Box>
-          )}
-          <TextField
-            autoFocus
-            margin="dense"
-            label={openMovimiento?.tipo === "entrada" ? "Cantidad que ingresa" : "Cantidad que sale"}
-            type="number"
-            fullWidth
-            value={movimientoForm.cantidad}
-            onChange={(e) =>
-              setMovimientoForm({ ...movimientoForm, cantidad: e.target.value })
-            }
-            inputProps={{ min: 1 }}
-          />
-          <TextField
-            margin="dense"
-            label="Nota (opcional)"
-            fullWidth
-            value={movimientoForm.nota}
-            onChange={(e) =>
-              setMovimientoForm({ ...movimientoForm, nota: e.target.value })
-            }
-            placeholder={
-              openMovimiento?.tipo === "entrada"
-                ? "Ej: compra a proveedor, devolución"
-                : "Ej: venta directa, ajuste por daño"
-            }
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleCloseMovimiento}>Cancelar</Button>
-          <Button
-            onClick={handleSaveMovimiento}
-            variant="contained"
-            color={openMovimiento?.tipo === "entrada" ? "success" : "warning"}
-          >
-            {openMovimiento?.tipo === "entrada" ? "Sumar al stock" : "Restar del stock"}
-          </Button>
         </DialogActions>
       </Dialog>
     </Box>

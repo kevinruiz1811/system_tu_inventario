@@ -14,6 +14,7 @@ import {
 import MenuIcon from "@mui/icons-material/Menu";
 import { useLocation, useNavigate } from "react-router-dom";
 import { SIDEBAR_WIDTH } from "./Sidebar";
+import { api, clearAuth } from "../../utils/api";
 
 const titles = {
   "/home": "Dashboard",
@@ -53,8 +54,13 @@ export default function Navbar({ onMenuClick, isSmallScreen }) {
     ? `${userData.user_first_name.split(" ")[0]} ${(userData.user_last_name || "").split(" ")[0]}`.trim()
     : "Administrador";
 
-  const handleLogout = () => {
-    localStorage.removeItem("access_token");
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Si el token ya estaba inválido o no hay red, igual cerramos sesión localmente.
+    }
+    clearAuth();
     localStorage.removeItem("rol");
     localStorage.removeItem("sidebar");
     navigate("/", { replace: true });

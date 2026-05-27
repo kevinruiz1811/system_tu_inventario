@@ -12,6 +12,7 @@ class Producto extends Model
         'categoria',
         'cantidad',
         'precio',
+        'stock_minimo',
     ];
 
     protected function casts(): array
@@ -19,6 +20,7 @@ class Producto extends Model
         return [
             'cantidad' => 'integer',
             'precio' => 'decimal:2',
+            'stock_minimo' => 'integer',
         ];
     }
 }

@@ -24,8 +24,8 @@ import EditIcon from "@mui/icons-material/Edit";
 import FirstPageIcon from "@mui/icons-material/FirstPage";
 import LastPageIcon from "@mui/icons-material/LastPage";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
-
-const LOCAL_STORAGE_KEY = "users_data";
+import Swal from "sweetalert2";
+import { api, extractValidationMessage } from "../../utils/api";
 
 const defaultUser = {
   id: null,
@@ -34,6 +34,7 @@ const defaultUser = {
   rol: "",
   telefono: "",
   correo: "",
+  password: "",
 };
 
 const UsersGestion = () => {
@@ -48,101 +49,88 @@ const UsersGestion = () => {
   const [openVer, setOpenVer] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [formUser, setFormUser] = useState(defaultUser);
-
-  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (stored) {
-        const data = JSON.parse(stored);
-        if (Array.isArray(data)) {
-          setUsers(data);
-          setFilteredUsers(data);
-        }
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await api.get("/usuarios");
+        if (cancelled) return;
+        // El back devuelve {id, name, username, email, rol, telefono}.
+        // Lo traducimos al shape que el resto de la UI espera.
+        const list = (Array.isArray(data) ? data : []).map((u) => ({
+          id: u.id,
+          nombre: u.name ?? u.nombre ?? "",
+          usuario_login: u.username ?? u.usuario_login ?? "",
+          correo: u.email ?? u.correo ?? "",
+          rol: u.rol ?? "",
+          telefono: u.telefono ?? "",
+        }));
+        setUsers(list);
+        setFilteredUsers(list);
+      } catch (err) {
+        Swal.fire({
+          icon: "error",
+          title: "No se pudieron cargar usuarios",
+          text: extractValidationMessage(err),
+        });
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    } catch {
-      // ignore
-    }
-    setLoaded(true);
-    setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
-
-  useEffect(() => {
-    if (!loaded) return;
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(users));
-  }, [users, loaded]);
 
   useEffect(() => {
     setFilteredUsers(
       users.filter(
         (item) =>
-          String(item.nombre || "")
-            .toLowerCase()
-            .includes(searchTerm) ||
-          String(item.usuario_login || "")
-            .toLowerCase()
-            .includes(searchTerm) ||
-          String(item.rol || "")
-            .toLowerCase()
-            .includes(searchTerm) ||
-          String(item.telefono || "")
-            .toLowerCase()
-            .includes(searchTerm) ||
-          String(item.correo || "")
-            .toLowerCase()
-            .includes(searchTerm),
+          String(item.nombre || "").toLowerCase().includes(searchTerm) ||
+          String(item.usuario_login || "").toLowerCase().includes(searchTerm) ||
+          String(item.rol || "").toLowerCase().includes(searchTerm) ||
+          String(item.telefono || "").toLowerCase().includes(searchTerm) ||
+          String(item.correo || "").toLowerCase().includes(searchTerm),
       ),
     );
     setPage(0);
   }, [searchTerm, users]);
 
-  const handleChangePage = (event, newPage) => {
-    setPage(newPage);
-  };
-
+  const handleChangePage = (event, newPage) => setPage(newPage);
   const handleChangeRowsPerPage = (event) => {
     setRowsPerPage(+event.target.value);
     setPage(0);
   };
-
-  const handleFirstPageButtonClick = () => {
-    setPage(0);
-  };
-
-  const handleLastPageButtonClick = () => {
+  const handleFirstPageButtonClick = () => setPage(0);
+  const handleLastPageButtonClick = () =>
     setPage(Math.max(0, Math.ceil(filteredUsers.length / rowsPerPage) - 1));
-  };
 
   const handleOpen = () => {
     setFormUser(defaultUser);
     setOpen(true);
   };
-
   const handleClose = () => {
     setOpen(false);
     setFormUser(defaultUser);
   };
-
   const handleOpenEditar = (userId) => {
     const item = users.find((p) => p.id === userId);
-    setFormUser({ ...defaultUser, ...item });
+    setFormUser({ ...defaultUser, ...item, password: "" });
     setSelectedUserId(userId);
     setOpenEditar(true);
   };
-
   const handleCloseEditar = () => {
     setOpenEditar(false);
     setSelectedUserId(null);
     setFormUser(defaultUser);
   };
-
   const handleOpenVer = (userId) => {
     const item = users.find((p) => p.id === userId);
     setFormUser({ ...defaultUser, ...item });
     setOpenVer(true);
   };
-
   const handleCloseVer = () => {
     setOpenVer(false);
     setFormUser(defaultUser);
@@ -156,27 +144,84 @@ const UsersGestion = () => {
     setFormUser({ ...formUser, [e.target.name]: e.target.value });
   };
 
-  const handleAddUser = () => {
+  const buildPayload = (includePasswordWhenEmpty) => {
+    const payload = {
+      nombre: formUser.nombre,
+      usuario_login: formUser.usuario_login,
+      correo: formUser.correo,
+      rol: formUser.rol,
+      telefono: formUser.telefono || null,
+    };
+    if (formUser.password) {
+      payload.password = formUser.password;
+    } else if (includePasswordWhenEmpty) {
+      // En crear, mandamos null y el back genera una aleatoria.
+      payload.password = null;
+    }
+    return payload;
+  };
+
+  const presentFromServer = (u) => ({
+    id: u.id,
+    nombre: u.nombre ?? u.name ?? "",
+    usuario_login: u.usuario_login ?? u.username ?? "",
+    correo: u.correo ?? u.email ?? "",
+    rol: u.rol ?? "",
+    telefono: u.telefono ?? "",
+  });
+
+  const handleAddUser = async () => {
     if (
       !formUser.nombre ||
       !formUser.usuario_login ||
       !formUser.rol ||
-      !formUser.telefono ||
       !formUser.correo
     ) {
+      Swal.fire({
+        icon: "warning",
+        title: "Campos incompletos",
+        text: "Nombre, usuario, rol y correo son obligatorios.",
+      });
       return;
     }
-    setUsers([{ ...formUser, id: Date.now() }, ...users]);
-    handleClose();
+    setSaving(true);
+    try {
+      const created = await api.post("/usuarios", buildPayload(true));
+      setUsers((prev) => [presentFromServer(created), ...prev]);
+      handleClose();
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo crear",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleEditUser = () => {
-    setUsers(
-      users.map((p) =>
-        p.id === selectedUserId ? { ...formUser, id: selectedUserId } : p,
-      ),
-    );
-    handleCloseEditar();
+  const handleEditUser = async () => {
+    setSaving(true);
+    try {
+      const updated = await api.put(
+        `/usuarios/${selectedUserId}`,
+        buildPayload(false),
+      );
+      setUsers((prev) =>
+        prev.map((p) =>
+          p.id === selectedUserId ? presentFromServer(updated) : p,
+        ),
+      );
+      handleCloseEditar();
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo actualizar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -284,51 +329,25 @@ const UsersGestion = () => {
       <Dialog open={open} onClose={handleClose} fullWidth maxWidth="sm">
         <DialogTitle>Registrar usuario</DialogTitle>
         <DialogContent>
+          <TextField margin="dense" label="Nombre completo" name="nombre" fullWidth value={formUser.nombre} onChange={handleFormChange} />
+          <TextField margin="dense" label="Usuario (login)" name="usuario_login" fullWidth value={formUser.usuario_login} onChange={handleFormChange} />
+          <TextField margin="dense" label="Rol en el sistema" name="rol" fullWidth value={formUser.rol} onChange={handleFormChange} />
+          <TextField margin="dense" label="Teléfono" name="telefono" fullWidth value={formUser.telefono} onChange={handleFormChange} />
+          <TextField margin="dense" label="Correo" name="correo" type="email" fullWidth value={formUser.correo} onChange={handleFormChange} />
           <TextField
             margin="dense"
-            label="Nombre completo"
-            name="nombre"
+            label="Contraseña (opcional, mínimo 4)"
+            name="password"
+            type="password"
             fullWidth
-            value={formUser.nombre}
+            value={formUser.password}
             onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Usuario (login)"
-            name="usuario_login"
-            fullWidth
-            value={formUser.usuario_login}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Rol en el sistema"
-            name="rol"
-            fullWidth
-            value={formUser.rol}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Teléfono"
-            name="telefono"
-            fullWidth
-            value={formUser.telefono}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Correo"
-            name="correo"
-            type="email"
-            fullWidth
-            value={formUser.correo}
-            onChange={handleFormChange}
+            helperText="Si la dejas vacía, el sistema genera una aleatoria."
           />
         </DialogContent>
         <DialogActions>
           <Button onClick={handleClose}>Cancelar</Button>
-          <Button onClick={handleAddUser} variant="contained" color="primary">
+          <Button onClick={handleAddUser} variant="contained" color="primary" disabled={saving}>
             Guardar
           </Button>
         </DialogActions>
@@ -342,51 +361,25 @@ const UsersGestion = () => {
       >
         <DialogTitle>Editar usuario</DialogTitle>
         <DialogContent>
+          <TextField margin="dense" label="Nombre completo" name="nombre" fullWidth value={formUser.nombre} onChange={handleFormChange} />
+          <TextField margin="dense" label="Usuario (login)" name="usuario_login" fullWidth value={formUser.usuario_login} onChange={handleFormChange} />
+          <TextField margin="dense" label="Rol" name="rol" fullWidth value={formUser.rol} onChange={handleFormChange} />
+          <TextField margin="dense" label="Teléfono" name="telefono" fullWidth value={formUser.telefono} onChange={handleFormChange} />
+          <TextField margin="dense" label="Correo" name="correo" type="email" fullWidth value={formUser.correo} onChange={handleFormChange} />
           <TextField
             margin="dense"
-            label="Nombre completo"
-            name="nombre"
+            label="Nueva contraseña (opcional)"
+            name="password"
+            type="password"
             fullWidth
-            value={formUser.nombre}
+            value={formUser.password}
             onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Usuario (login)"
-            name="usuario_login"
-            fullWidth
-            value={formUser.usuario_login}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Rol"
-            name="rol"
-            fullWidth
-            value={formUser.rol}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Teléfono"
-            name="telefono"
-            fullWidth
-            value={formUser.telefono}
-            onChange={handleFormChange}
-          />
-          <TextField
-            margin="dense"
-            label="Correo"
-            name="correo"
-            type="email"
-            fullWidth
-            value={formUser.correo}
-            onChange={handleFormChange}
+            helperText="Déjala vacía si no quieres cambiarla."
           />
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseEditar}>Cancelar</Button>
-          <Button onClick={handleEditUser} variant="contained" color="primary">
+          <Button onClick={handleEditUser} variant="contained" color="primary" disabled={saving}>
             Guardar cambios
           </Button>
         </DialogActions>
@@ -395,21 +388,11 @@ const UsersGestion = () => {
       <Dialog open={openVer} onClose={handleCloseVer} fullWidth maxWidth="sm">
         <DialogTitle>Detalle del usuario</DialogTitle>
         <DialogContent>
-          <Typography>
-            <b>Nombre:</b> {formUser.nombre}
-          </Typography>
-          <Typography>
-            <b>Usuario:</b> {formUser.usuario_login}
-          </Typography>
-          <Typography>
-            <b>Rol:</b> {formUser.rol}
-          </Typography>
-          <Typography>
-            <b>Teléfono:</b> {formUser.telefono}
-          </Typography>
-          <Typography>
-            <b>Correo:</b> {formUser.correo}
-          </Typography>
+          <Typography><b>Nombre:</b> {formUser.nombre}</Typography>
+          <Typography><b>Usuario:</b> {formUser.usuario_login}</Typography>
+          <Typography><b>Rol:</b> {formUser.rol}</Typography>
+          <Typography><b>Teléfono:</b> {formUser.telefono}</Typography>
+          <Typography><b>Correo:</b> {formUser.correo}</Typography>
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseVer}>Cerrar</Button>

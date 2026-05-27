@@ -20,6 +20,7 @@ class ProductoController extends Controller
             'categoria' => 'required|string|max:255',
             'cantidad' => 'required|integer|min:0',
             'precio' => 'required|numeric|min:0',
+            'stock_minimo' => 'nullable|integer|min:0',
         ]);
 
         $producto = Producto::create($data);
@@ -40,6 +41,7 @@ class ProductoController extends Controller
             'categoria' => 'required|string|max:255',
             'cantidad' => 'required|integer|min:0',
             'precio' => 'required|numeric|min:0',
+            'stock_minimo' => 'nullable|integer|min:0',
         ]);
         $producto = Producto::findOrFail($id);
         $producto->update($data);

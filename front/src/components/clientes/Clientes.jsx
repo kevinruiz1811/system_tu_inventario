@@ -26,8 +26,7 @@ import LastPageIcon from "@mui/icons-material/LastPage";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
 import { useNavigate } from "react-router-dom";
-
-const LOCAL_STORAGE_KEY = "clientes_data";
+import { api, extractValidationMessage } from "../../utils/api";
 
 const defaultCliente = {
   id: null,
@@ -50,30 +49,31 @@ const ClientesGestion = () => {
   const [selectedId, setSelectedId] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [form, setForm] = useState(defaultCliente);
-
-  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (stored) {
-        const data = JSON.parse(stored);
-        if (Array.isArray(data)) {
-          setItems(data);
-          setFiltered(data);
-        }
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await api.get("/clientes");
+        if (cancelled) return;
+        const list = Array.isArray(data) ? data : [];
+        setItems(list);
+        setFiltered(list);
+      } catch (err) {
+        Swal.fire({
+          icon: "error",
+          title: "No se pudieron cargar clientes",
+          text: extractValidationMessage(err),
+        });
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-    } catch {
-      // ignore
-    }
-    setLoaded(true);
-    setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
-
-  useEffect(() => {
-    if (!loaded) return;
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
-  }, [items, loaded]);
 
   useEffect(() => {
     setFiltered(
@@ -119,21 +119,53 @@ const ClientesGestion = () => {
     return true;
   };
 
-  const handleAdd = () => {
+  const buildPayload = () => ({
+    nombre: form.nombre,
+    documento: form.documento,
+    telefono: form.telefono,
+    direccion: form.direccion,
+    cupo_credito: Number(form.cupo_credito),
+  });
+
+  const handleAdd = async () => {
     if (!validate()) return;
-    setItems([{ ...form, id: Date.now() }, ...items]);
-    setOpen(false);
-    setForm(defaultCliente);
+    setSaving(true);
+    try {
+      const created = await api.post("/clientes", buildPayload());
+      setItems((prev) => [created, ...prev]);
+      setOpen(false);
+      setForm(defaultCliente);
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo crear",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleEdit = () => {
+  const handleEdit = async () => {
     if (!validate()) return;
-    setItems(
-      items.map((c) => (c.id === selectedId ? { ...form, id: selectedId } : c)),
-    );
-    setOpenEditar(false);
-    setSelectedId(null);
-    setForm(defaultCliente);
+    setSaving(true);
+    try {
+      const updated = await api.put(`/clientes/${selectedId}`, buildPayload());
+      setItems((prev) =>
+        prev.map((c) => (c.id === selectedId ? updated : c)),
+      );
+      setOpenEditar(false);
+      setSelectedId(null);
+      setForm(defaultCliente);
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo actualizar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -248,7 +280,7 @@ const ClientesGestion = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>Cancelar</Button>
-          <Button onClick={handleAdd} variant="contained" color="primary">
+          <Button onClick={handleAdd} variant="contained" color="primary" disabled={saving}>
             Guardar
           </Button>
         </DialogActions>
@@ -265,7 +297,7 @@ const ClientesGestion = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenEditar(false)}>Cancelar</Button>
-          <Button onClick={handleEdit} variant="contained" color="primary">
+          <Button onClick={handleEdit} variant="contained" color="primary" disabled={saving}>
             Guardar cambios
           </Button>
         </DialogActions>

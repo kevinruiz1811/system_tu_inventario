@@ -17,6 +17,7 @@ import Swal from "sweetalert2";
 import Visibility from "@mui/icons-material/Visibility";
 import VisibilityOff from "@mui/icons-material/VisibilityOff";
 import logo from "../assets/SurtiHogar.png";
+import { api, setAuth, extractValidationMessage } from "../utils/api";
 
 function Copyright(props) {
   return (
@@ -43,26 +44,36 @@ export default function Login() {
 
   const handleClickShowPassword = () => setShowPassword((prev) => !prev);
 
-  const handleLogin = useCallback(() => {
+  const handleLogin = useCallback(async () => {
     if (!username || !password) {
       setError("Todos los campos son obligatorios.");
       return;
     }
     setError("");
     setLoading(true);
-
-    if (username === "admin" && password === "admin") {
-      localStorage.setItem("access_token", "session");
+    try {
+      const res = await api.login(username, password);
+      // res = { token, user: { id, name, username, email, rol } }
+      const user = res?.user || {};
+      const stored = {
+        id: user.id,
+        user_first_name: user.name || user.username || "",
+        user_last_name: "",
+        email: user.email,
+        username: user.username,
+        rol: user.rol,
+      };
+      setAuth(res.token, stored);
       navigate("/home", { replace: true });
-    } else {
+    } catch (err) {
       Swal.fire({
         icon: "error",
-        title: "Oops...",
-        text: "Clave o usuario incorrecto.",
+        title: "No se pudo iniciar sesión",
+        text: extractValidationMessage(err),
       });
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   }, [username, password, navigate]);
 
   const handleKeyDownEnter = useCallback(

@@ -44,17 +44,23 @@ import BadgeIcon from "@mui/icons-material/Badge";
 import Swal from "sweetalert2";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
+import { Alert } from "@mui/material";
+import DeleteIcon from "@mui/icons-material/Delete";
 import {
   getSaldo,
   sumAbonos,
   normalizeVenta,
   formatMoney,
+  totalDesdeItems,
 } from "../../utils/ventasFinance";
 import { generarEstadoCuentaPDF } from "../../utils/estadoCuentaPDF";
 import { abrirWhatsappCobro } from "../../utils/whatsapp";
-
-const CLIENTES_KEY = "clientes_data";
-const VENTAS_KEY = "ventas_credito_data";
+import { api, extractValidationMessage } from "../../utils/api";
+import ItemsEditor, {
+  emptyItem,
+  validateItems,
+  itemsToPayload,
+} from "../ventas/ItemsEditor";
 
 const defaultCliente = {
   id: null,
@@ -65,23 +71,12 @@ const defaultCliente = {
   cupo_credito: "",
 };
 
-const defaultVenta = {
+const defaultVenta = () => ({
   cliente_id: "",
-  descripcion: "",
-  valor_total: "",
+  items: [emptyItem()],
   abono_inicial: "",
   fecha: new Date().toISOString().slice(0, 10),
-};
-
-function safeParse(key, fallback = []) {
-  try {
-    const raw = localStorage.getItem(key);
-    const data = raw ? JSON.parse(raw) : fallback;
-    return Array.isArray(data) ? data : fallback;
-  } catch {
-    return fallback;
-  }
-}
+});
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -91,16 +86,17 @@ function ClienteDetalleContent() {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const [clientes, setClientes] = useState(() => safeParse(CLIENTES_KEY));
-  const [ventas, setVentas] = useState(() =>
-    safeParse(VENTAS_KEY).map(normalizeVenta),
-  );
+  const [cliente, setCliente] = useState(null);
+  const [ventas, setVentas] = useState([]);
+  const [productos, setProductos] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   const [openEdit, setOpenEdit] = useState(false);
   const [editForm, setEditForm] = useState(defaultCliente);
 
   const [openVenta, setOpenVenta] = useState(false);
-  const [createVenta, setCreateVenta] = useState(defaultVenta);
+  const [createVenta, setCreateVenta] = useState(defaultVenta());
 
   const [openAbono, setOpenAbono] = useState(false);
   const [abonoForm, setAbonoForm] = useState({
@@ -109,17 +105,53 @@ function ClienteDetalleContent() {
     monto: "",
   });
 
-  const cliente = useMemo(
-    () => clientes.find((c) => String(c.id) === String(id)),
-    [clientes, id],
-  );
+  const refetch = async () => {
+    const [c, vAll, p] = await Promise.all([
+      api.get(`/clientes/${id}`),
+      api.get("/ventas"),
+      api.get("/productos"),
+    ]);
+    setCliente(c);
+    const propias = (Array.isArray(vAll) ? vAll : [])
+      .filter((v) => String(v.cliente_id) === String(id))
+      .map(normalizeVenta);
+    setVentas(propias);
+    setProductos(Array.isArray(p) ? p : []);
+  };
+
+  // Carga inicial: cliente + sus ventas + productos
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await refetch();
+      } catch (err) {
+        if (cancelled) return;
+        if (err.status === 404) {
+          // El cliente no existe; dejamos cliente=null para renderizar fallback.
+        } else {
+          Swal.fire({
+            icon: "error",
+            title: "No se pudo cargar el cliente",
+            text: extractValidationMessage(err),
+          });
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
   const ventasCliente = useMemo(
     () =>
-      ventas
-        .filter((v) => String(v.cliente_id) === String(id))
-        .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))),
-    [ventas, id],
+      [...ventas].sort((a, b) =>
+        String(b.fecha).localeCompare(String(a.fecha)),
+      ),
+    [ventas],
   );
 
   const ventasPendientes = ventasCliente.filter((v) => getSaldo(v) > 0);
@@ -160,13 +192,16 @@ function ClienteDetalleContent() {
     return events.sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
   }, [ventasCliente]);
 
-  useEffect(() => {
-    localStorage.setItem(CLIENTES_KEY, JSON.stringify(clientes));
-  }, [clientes]);
-
-  useEffect(() => {
-    localStorage.setItem(VENTAS_KEY, JSON.stringify(ventas));
-  }, [ventas]);
+  if (loading) {
+    return (
+      <Box sx={{ p: 4 }}>
+        <LinearProgress />
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+          Cargando…
+        </Typography>
+      </Box>
+    );
+  }
 
   if (!cliente) {
     return (
@@ -199,7 +234,7 @@ function ClienteDetalleContent() {
     setOpenEdit(true);
   };
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
     if (
       !editForm.nombre ||
       !editForm.documento ||
@@ -210,70 +245,127 @@ function ClienteDetalleContent() {
       Swal.fire({ icon: "warning", title: "Completa todos los campos." });
       return;
     }
-    setClientes(
-      clientes.map((c) =>
-        String(c.id) === String(id) ? { ...editForm, id: c.id } : c,
-      ),
-    );
-    setOpenEdit(false);
+    setSaving(true);
+    try {
+      const updated = await api.put(`/clientes/${id}`, {
+        nombre: editForm.nombre,
+        documento: editForm.documento,
+        telefono: editForm.telefono,
+        direccion: editForm.direccion,
+        cupo_credito: Number(editForm.cupo_credito),
+      });
+      setCliente(updated);
+      setOpenEdit(false);
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo actualizar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleOpenVenta = () => {
-    setCreateVenta({ ...defaultVenta, cliente_id: String(id), fecha: todayISO() });
+  const handleOpenVenta = async () => {
+    // Refresca productos antes de abrir, para tener el stock más actualizado.
+    try {
+      const p = await api.get("/productos");
+      setProductos(Array.isArray(p) ? p : []);
+    } catch {
+      /* seguimos con lo que ya hay */
+    }
+    setCreateVenta({ ...defaultVenta(), cliente_id: String(id), fecha: todayISO() });
     setOpenVenta(true);
   };
 
-  const handleSaveVenta = () => {
-    const total = Number(createVenta.valor_total);
-    if (!createVenta.descripcion || !createVenta.fecha) {
-      Swal.fire({ icon: "warning", title: "Completa descripción y fecha." });
+  const handleSaveVenta = async () => {
+    if (!createVenta.fecha) {
+      Swal.fire({ icon: "warning", title: "Completa la fecha." });
       return;
     }
-    if (Number.isNaN(total) || total <= 0) {
-      Swal.fire({ icon: "warning", title: "Valor total inválido" });
+    const v = validateItems(createVenta.items);
+    if (!v.ok) {
+      Swal.fire({ icon: "warning", title: "Revisa los productos", text: v.message });
       return;
     }
     const abonoIni =
       createVenta.abono_inicial === "" ? 0 : Number(createVenta.abono_inicial);
-    if (abonoIni < 0 || abonoIni > total) {
+    if (abonoIni < 0 || abonoIni > v.total) {
       Swal.fire({
         icon: "warning",
         title: "Abono inicial inválido",
-        text: "Debe estar entre 0 y el valor total.",
+        text: "Debe estar entre 0 y el total de la venta.",
       });
       return;
     }
-    if (cupo > 0 && stats.deuda + (total - abonoIni) > cupo) {
-      Swal.fire({
-        icon: "info",
-        title: "Atención: cupo de crédito",
-        html: `La deuda total con esta venta (<b>${formatMoney(
-          stats.deuda + (total - abonoIni),
-        )}</b>) superará el cupo (<b>${formatMoney(cupo)}</b>).`,
+    // El aviso de cupo ya está visible dentro del modal (Alert en vivo),
+    // así que no interrumpimos con un SweetAlert adicional.
+    setSaving(true);
+    try {
+      await api.post("/ventas", {
+        cliente_id: Number(id),
+        fecha: createVenta.fecha,
+        abono_inicial: abonoIni > 0 ? abonoIni : 0,
+        items: itemsToPayload(createVenta.items),
       });
+      // Re-fetch para refrescar stock + ventas del cliente.
+      await refetch();
+      setOpenVenta(false);
+      Swal.fire({
+        icon: "success",
+        title: "Venta registrada",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo registrar la venta",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
     }
-    const abonos =
-      abonoIni > 0
-        ? [{ id: Date.now(), fecha: createVenta.fecha, monto: abonoIni }]
-        : [];
-    const nueva = normalizeVenta({
-      id: Date.now(),
-      cliente_id: String(id),
-      descripcion: createVenta.descripcion,
-      valor_total: createVenta.valor_total,
-      fecha: createVenta.fecha,
-      abonos,
+  };
+
+  const handleCancelarVenta = async (venta) => {
+    const tieneItems = (venta.items?.length || 0) > 0;
+    const ok = await Swal.fire({
+      icon: "warning",
+      title: "¿Cancelar esta venta?",
+      html: tieneItems
+        ? "Se eliminará la venta <b>y se devolverá el stock</b> de los productos vendidos."
+        : "Se eliminará la venta. Esta acción no se puede deshacer.",
+      showCancelButton: true,
+      confirmButtonText: "Sí, cancelar venta",
+      cancelButtonText: "Volver",
+      confirmButtonColor: "#d33",
     });
-    setVentas([nueva, ...ventas]);
-    setOpenVenta(false);
-    Swal.fire({
-      icon: "success",
-      title: "Venta registrada",
-      toast: true,
-      position: "top-end",
-      timer: 2200,
-      showConfirmButton: false,
-    });
+    if (!ok.isConfirmed) return;
+    setSaving(true);
+    try {
+      await api.del(`/ventas/${venta.id}`);
+      await refetch();
+      Swal.fire({
+        icon: "success",
+        title: "Venta cancelada",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo cancelar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleOpenAbono = () => {
@@ -293,7 +385,7 @@ function ClienteDetalleContent() {
     setOpenAbono(true);
   };
 
-  const handleSaveAbono = () => {
+  const handleSaveAbono = async () => {
     const monto = Number(abonoForm.monto);
     if (!abonoForm.venta_id || !abonoForm.fecha) {
       Swal.fire({ icon: "warning", title: "Selecciona venta y fecha." });
@@ -314,25 +406,32 @@ function ClienteDetalleContent() {
       });
       return;
     }
-    const actualizada = normalizeVenta({
-      ...venta,
-      abonos: [
-        ...(venta.abonos || []),
-        { id: Date.now(), fecha: abonoForm.fecha, monto },
-      ],
-    });
-    setVentas(
-      ventas.map((v) => (String(v.id) === String(venta.id) ? actualizada : v)),
-    );
-    setOpenAbono(false);
-    Swal.fire({
-      icon: "success",
-      title: "Abono registrado",
-      toast: true,
-      position: "top-end",
-      timer: 2200,
-      showConfirmButton: false,
-    });
+    setSaving(true);
+    try {
+      const resp = await api.post(`/ventas/${venta.id}/abonos`, {
+        fecha: abonoForm.fecha,
+        monto,
+      });
+      const norm = normalizeVenta(resp.venta);
+      setVentas((prev) => prev.map((v) => (v.id === norm.id ? norm : v)));
+      setOpenAbono(false);
+      Swal.fire({
+        icon: "success",
+        title: "Abono registrado",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo registrar el abono",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDescargarPDF = () => {
@@ -621,12 +720,13 @@ function ClienteDetalleContent() {
                   <TableCell align="right">Total</TableCell>
                   <TableCell align="right">Saldo</TableCell>
                   <TableCell>Estado</TableCell>
+                  <TableCell align="right">Acciones</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {ventasCliente.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} align="center" sx={{ py: 4 }}>
+                    <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
                       <Typography variant="body2" color="text.secondary">
                         Este cliente aún no tiene ventas registradas.
                       </Typography>
@@ -651,6 +751,20 @@ function ClienteDetalleContent() {
                           ) : (
                             <Chip size="small" color="warning" variant="outlined" label="Pendiente" />
                           )}
+                        </TableCell>
+                        <TableCell align="right">
+                          <Tooltip title="Cancelar venta (devuelve stock)">
+                            <span>
+                              <IconButton
+                                size="small"
+                                color="error"
+                                onClick={() => handleCancelarVenta(v)}
+                                disabled={saving}
+                              >
+                                <DeleteIcon fontSize="small" />
+                              </IconButton>
+                            </span>
+                          </Tooltip>
                         </TableCell>
                       </TableRow>
                     );
@@ -778,59 +892,110 @@ function ClienteDetalleContent() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenEdit(false)}>Cancelar</Button>
-          <Button onClick={handleSaveEdit} variant="contained">
+          <Button onClick={handleSaveEdit} variant="contained" disabled={saving}>
             Guardar cambios
           </Button>
         </DialogActions>
       </Dialog>
 
-      <Dialog open={openVenta} onClose={() => setOpenVenta(false)} fullWidth maxWidth="sm">
+      <Dialog open={openVenta} onClose={() => setOpenVenta(false)} fullWidth maxWidth="md">
         <DialogTitle>Nueva venta — {cliente.nombre}</DialogTitle>
         <DialogContent>
-          <TextField
-            margin="dense"
-            label="Descripción (productos / servicio)"
-            fullWidth
-            multiline
-            minRows={2}
-            value={createVenta.descripcion}
-            onChange={(e) =>
-              setCreateVenta({ ...createVenta, descripcion: e.target.value })
+          {/* Estado actual del cupo, en vivo */}
+          {(() => {
+            const total = totalDesdeItems(createVenta.items);
+            const abonoIni = Number(createVenta.abono_inicial) || 0;
+            const saldoNueva = Math.max(0, total - abonoIni);
+            const deudaResultante = stats.deuda + saldoNueva;
+            const excede = cupo > 0 && deudaResultante > cupo;
+            return (
+              <Box
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
+                  gap: 1,
+                  mb: 1.5,
+                  p: 1.5,
+                  borderRadius: 2,
+                  bgcolor: "action.hover",
+                  border: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <Box>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Cupo
+                  </Typography>
+                  <Typography variant="body2" fontWeight={700}>
+                    {formatMoney(cupo)}
+                  </Typography>
+                </Box>
+                <Box>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Deuda actual
+                  </Typography>
+                  <Typography variant="body2" fontWeight={700} color="warning.dark">
+                    {formatMoney(stats.deuda)}
+                  </Typography>
+                </Box>
+                <Box>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    {total > 0 ? "Deuda tras esta venta" : "Cupo disponible"}
+                  </Typography>
+                  <Typography
+                    variant="body2"
+                    fontWeight={700}
+                    color={excede ? "error.main" : "success.dark"}
+                  >
+                    {total > 0
+                      ? formatMoney(deudaResultante)
+                      : formatMoney(Math.max(0, cupo - stats.deuda))}
+                  </Typography>
+                </Box>
+                {excede && (
+                  <Alert severity="warning" sx={{ gridColumn: "1 / -1", mt: 0.5 }}>
+                    Esta venta superará el cupo registrado. Puedes continuar, pero conviene
+                    revisar el cupo del cliente.
+                  </Alert>
+                )}
+              </Box>
+            );
+          })()}
+
+          <ItemsEditor
+            items={createVenta.items}
+            productos={productos}
+            onChange={(newItems) =>
+              setCreateVenta({ ...createVenta, items: newItems })
             }
           />
-          <TextField
-            margin="dense"
-            label="Valor total"
-            type="number"
-            fullWidth
-            value={createVenta.valor_total}
-            onChange={(e) =>
-              setCreateVenta({ ...createVenta, valor_total: e.target.value })
-            }
-          />
-          <TextField
-            margin="dense"
-            label="Abono inicial (opcional)"
-            type="number"
-            fullWidth
-            value={createVenta.abono_inicial}
-            onChange={(e) =>
-              setCreateVenta({ ...createVenta, abono_inicial: e.target.value })
-            }
-          />
-          <TextField
-            margin="dense"
-            label="Fecha de la venta"
-            type="date"
-            fullWidth
-            InputLabelProps={{ shrink: true }}
-            value={createVenta.fecha}
-            onChange={(e) => setCreateVenta({ ...createVenta, fecha: e.target.value })}
-          />
+
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 2 }}>
+            <TextField
+              margin="dense"
+              label="Abono inicial (opcional)"
+              type="number"
+              fullWidth
+              helperText="Puedes dejarlo en 0 y registrar abonos después."
+              value={createVenta.abono_inicial}
+              onChange={(e) =>
+                setCreateVenta({ ...createVenta, abono_inicial: e.target.value })
+              }
+            />
+            <TextField
+              margin="dense"
+              label="Fecha de la venta"
+              type="date"
+              fullWidth
+              InputLabelProps={{ shrink: true }}
+              value={createVenta.fecha}
+              onChange={(e) => setCreateVenta({ ...createVenta, fecha: e.target.value })}
+            />
+          </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenVenta(false)}>Cancelar</Button>
-          <Button onClick={handleSaveVenta} variant="contained">
+          <Button onClick={handleSaveVenta} variant="contained" disabled={saving}>
             Registrar venta
           </Button>
         </DialogActions>
@@ -885,7 +1050,7 @@ function ClienteDetalleContent() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenAbono(false)}>Cancelar</Button>
-          <Button onClick={handleSaveAbono} variant="contained">
+          <Button onClick={handleSaveAbono} variant="contained" disabled={saving}>
             Registrar abono
           </Button>
         </DialogActions>
