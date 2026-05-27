@@ -1,269 +1,542 @@
-import React, { useState } from "react";
-import AppBar from "@mui/material/AppBar";
-import Box from "@mui/material/Box";
-import Toolbar from "@mui/material/Toolbar";
-import Button from "@mui/material/Button";
-import CardSystem from "../CardSystem/CardSystem";
-import { useNavigate } from "react-router-dom";
-import CircularProgress from "@mui/material/CircularProgress";
-import LogoutIcon from "@mui/icons-material/Logout";
-import Menu from "@mui/material/Menu";
-import MenuItem from "@mui/material/MenuItem";
-import { Typography } from "@mui/material";
-import Inventory2Icon from "@mui/icons-material/Inventory2";
-import PeopleIcon from "@mui/icons-material/People";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Box,
+  Paper,
+  Typography,
+  Stack,
+  Chip,
+  Button,
+  Divider,
+  List,
+  ListItem,
+  ListItemAvatar,
+  ListItemText,
+  Avatar,
+  LinearProgress,
+} from "@mui/material";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from "recharts";
+import AddCardIcon from "@mui/icons-material/AddCard";
 import PersonAddAlt1Icon from "@mui/icons-material/PersonAddAlt1";
-import PointOfSaleIcon from "@mui/icons-material/PointOfSale";
-import AssessmentIcon from "@mui/icons-material/Assessment";
-import Logo from "../../assets/SurtiHogarAzul.png";
+import Inventory2Icon from "@mui/icons-material/Inventory2";
+import PaymentsIcon from "@mui/icons-material/Payments";
+import GroupsIcon from "@mui/icons-material/Groups";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
+import TrendingUpIcon from "@mui/icons-material/TrendingUp";
+import FileDownloadIcon from "@mui/icons-material/FileDownload";
+import FileUploadIcon from "@mui/icons-material/FileUpload";
+import { useNavigate } from "react-router-dom";
+import Swal from "sweetalert2";
+import BoxAdmin from "../BoxAdmin/BoxAdmin";
+import {
+  getSaldo,
+  normalizeVenta,
+  formatMoney,
+} from "../../utils/ventasFinance";
+import {
+  downloadBackup,
+  applyBackup,
+  readFileAsJSON,
+} from "../../utils/backup";
 
-const moduleCards = [
-  {
-    name: "Inventario",
-    link: "/inventario",
-    icon: <Inventory2Icon fontSize="large" sx={{ color: "#ff8206" }} />,
-    description: "Catálogo y control de existencias",
-    bg: "#ff8206",
-  },
-  {
-    name: "Clientes",
-    link: "/clientes",
-    icon: <PersonAddAlt1Icon fontSize="large" sx={{ color: "#198754" }} />,
-    description: "Registro de clientes y datos para asignación de crédito",
-    bg: "#198754",
-  },
-  {
-    name: "Ventas a crédito",
-    link: "/ventas",
-    icon: <PointOfSaleIcon fontSize="large" sx={{ color: "#dc3545" }} />,
-    description: "Registro de ventas, abonos y saldos de cartera",
-    bg: "#dc3545",
-  },
-  {
-    name: "Reportes",
-    link: "/reportes",
-    icon: <AssessmentIcon fontSize="large" sx={{ color: "#6f42c1" }} />,
-    description: "Resúmenes y gráficas",
-    bg: "#6f42c1",
-  },
-  {
-    name: "Usuarios",
-    link: "/usuarios",
-    icon: <PeopleIcon fontSize="large" sx={{ color: "#fd7e14" }} />,
-    description: "Administración de usuarios",
-    bg: "#fd7e14",
-  },
-];
+const VENTAS_KEY = "ventas_credito_data";
+const CLIENTES_KEY = "clientes_data";
+const PRODUCTS_KEY = "productos_data";
 
-export default function Home() {
-  const [loading, setLoading] = useState(false);
-  const [anchorEl, setAnchorEl] = useState(null);
-  const navigate = useNavigate();
-  const open = Boolean(anchorEl);
+const UMBRAL_STOCK_FALLBACK = 5;
 
-  const handleMenuClose = () => {
-    setAnchorEl(null);
-  };
+function safeParse(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    const data = raw ? JSON.parse(raw) : [];
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
 
-  const handleEditProfile = () => {
-    handleMenuClose();
-    navigate("/usuario/editar-perfil");
-  };
+function contarAlertasStock(productos) {
+  let bajos = 0;
+  let agotados = 0;
+  for (const p of productos) {
+    const cant = Number(p.cantidad) || 0;
+    const min = Number(p.stock_minimo) || UMBRAL_STOCK_FALLBACK;
+    if (cant === 0) agotados += 1;
+    else if (cant <= min) bajos += 1;
+  }
+  return { bajos, agotados };
+}
 
-  const handleLogout = () => {
-    setLoading(true);
-    localStorage.removeItem("access_token");
-    localStorage.removeItem("rol");
-    localStorage.removeItem("sidebar");
-    navigate("/");
-    window.location.reload();
-    setLoading(false);
-  };
-
+function KpiCard({ title, value, icon, color, hint }) {
   return (
-    <Box
+    <Paper
       sx={{
+        p: 2.5,
+        borderRadius: 3,
+        border: "1px solid",
+        borderColor: "divider",
+        height: "100%",
         display: "flex",
         flexDirection: "column",
-        height: "100vh",
-        background: "#f9fafb",
-        overflow: "hidden",
+        gap: 1.5,
       }}
     >
-      <AppBar
-        position="static"
-        sx={{
-          background: "#005b9a",
-          color: "#fff",
-          boxShadow: "none",
-          borderBottom: "1px solid #e0e0e0",
-          flexShrink: 0,
-        }}
-      >
-        <Toolbar
+      <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+        <Typography variant="body2" color="text.secondary" fontWeight={600}>
+          {title}
+        </Typography>
+        <Box
           sx={{
-            justifyContent: "space-between",
-            height: "80px",
-            minHeight: "80px",
+            width: 40,
+            height: 40,
+            borderRadius: 2,
+            bgcolor: `${color}.lighter`,
+            color: `${color}.main`,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: `${color}15`,
           }}
         >
-          <Box pl={2} />
+          {icon}
+        </Box>
+      </Stack>
+      <Typography variant="h4" fontWeight={800} sx={{ lineHeight: 1.1 }}>
+        {value}
+      </Typography>
+      {hint && (
+        <Typography variant="caption" color="text.secondary">
+          {hint}
+        </Typography>
+      )}
+    </Paper>
+  );
+}
 
-          <Menu
-            anchorEl={anchorEl}
-            open={open}
-            onClose={handleMenuClose}
-            onClick={handleMenuClose}
-            PaperProps={{
-              elevation: 0,
-              sx: {
-                overflow: "visible",
-                filter: "drop-shadow(0px 2px 8px rgba(0,0,0,0.32))",
-                mt: 1.5,
-                "& .MuiAvatar-root": {
-                  width: 32,
-                  height: 32,
-                  ml: -0.5,
-                  mr: 1,
-                },
-                "&:before": {
-                  content: '""',
-                  display: "block",
-                  position: "absolute",
-                  top: 0,
-                  right: 80,
-                  width: 10,
-                  height: 10,
-                  bgcolor: "background.paper",
-                  transform: "translateY(-50%) rotate(45deg)",
-                  zIndex: 0,
-                },
-              },
-            }}
-            transformOrigin={{ horizontal: "right", vertical: "top" }}
-            anchorOrigin={{ horizontal: "right", vertical: "bottom" }}
-          >
-            <MenuItem onClick={handleEditProfile}>Editar perfil</MenuItem>
-            <MenuItem onClick={handleLogout}>Cerrar sesión</MenuItem>
-          </Menu>
+function buildMonthlySeries(ventas) {
+  const acc = {};
+  for (const v of ventas) {
+    for (const a of v.abonos || []) {
+      const m = (a.fecha || "").slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(m)) continue;
+      acc[m] = (acc[m] || 0) + (Number(a.monto) || 0);
+    }
+  }
+  return Object.entries(acc)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-6)
+    .map(([mes, total]) => ({ mes, total }));
+}
 
-          <Box
-            sx={{
-              display: "flex",
-              justifyContent: "center",
-              flexDirection: "column",
-              alignItems: "center",
-            }}
-          >
-            <img
-              src={Logo}
-              alt="SurtiHogar"
-              style={{ height: 50, width: "auto" }}
-            />
-          </Box>
+function DashboardContent() {
+  const navigate = useNavigate();
+  const [tick, setTick] = useState(0);
+  const fileInputRef = React.useRef(null);
+
+  const handleExport = () => {
+    try {
+      downloadBackup();
+      Swal.fire({
+        icon: "success",
+        title: "Respaldo descargado",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({ icon: "error", title: "Error", text: err?.message || String(err) });
+    }
+  };
+
+  const handlePickImport = () => fileInputRef.current?.click();
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    let parsed;
+    try {
+      parsed = await readFileAsJSON(file);
+    } catch {
+      Swal.fire({ icon: "error", title: "Archivo inválido", text: "No se pudo leer el JSON." });
+      return;
+    }
+    const confirm = await Swal.fire({
+      icon: "warning",
+      title: "¿Cómo importar?",
+      text: "Puedes reemplazar tus datos actuales o combinarlos con los del archivo.",
+      showCancelButton: true,
+      showDenyButton: true,
+      confirmButtonText: "Combinar (merge)",
+      denyButtonText: "Reemplazar todo",
+      cancelButtonText: "Cancelar",
+    });
+    if (confirm.isDismissed) return;
+    const mode = confirm.isConfirmed ? "merge" : "replace";
+    try {
+      const stats = applyBackup(parsed, mode);
+      Swal.fire({
+        icon: "success",
+        title: "Datos importados",
+        html: Object.entries(stats)
+          .map(([k, n]) => `• <b>${k}</b>: ${n} registros`)
+          .join("<br/>"),
+      });
+      setTick((n) => n + 1);
+    } catch (err) {
+      Swal.fire({ icon: "error", title: "No se pudo importar", text: err?.message || String(err) });
+    }
+  };
+
+  useEffect(() => {
+    const bump = () => setTick((n) => n + 1);
+    window.addEventListener("focus", bump);
+    return () => window.removeEventListener("focus", bump);
+  }, []);
+
+  const data = useMemo(() => {
+    const ventasRaw = safeParse(VENTAS_KEY).map(normalizeVenta);
+    const clientes = safeParse(CLIENTES_KEY);
+    const productos = safeParse(PRODUCTS_KEY);
+
+    const cartera = ventasRaw.reduce((s, v) => s + getSaldo(v), 0);
+    const ventasConSaldo = ventasRaw.filter((v) => getSaldo(v) > 0).length;
+    const { bajos: stockBajo, agotados } = contarAlertasStock(productos);
+    const unidadesTotales = productos.reduce(
+      (s, r) => s + (Number(r.cantidad) || 0),
+      0,
+    );
+
+    const deudasPorCliente = {};
+    for (const v of ventasRaw) {
+      const saldo = getSaldo(v);
+      if (saldo <= 0) continue;
+      const id = String(v.cliente_id ?? "");
+      if (!deudasPorCliente[id]) deudasPorCliente[id] = 0;
+      deudasPorCliente[id] += saldo;
+    }
+    const topDeudores = Object.entries(deudasPorCliente)
+      .map(([id, saldo]) => {
+        const c = clientes.find((x) => String(x.id) === id);
+        return {
+          id,
+          nombre: c ? c.nombre : "Cliente eliminado",
+          documento: c?.documento ?? "",
+          saldo,
+          cupo: Number(c?.cupo_credito) || 0,
+        };
+      })
+      .sort((a, b) => b.saldo - a.saldo)
+      .slice(0, 5);
+
+    const evolucion = buildMonthlySeries(ventasRaw);
+
+    return {
+      cartera,
+      ventasConSaldo,
+      stockBajo,
+      agotados,
+      unidadesTotales,
+      totalClientes: clientes.length,
+      totalProductos: productos.length,
+      topDeudores,
+      evolucion,
+    };
+  }, [tick]);
+
+  const tickMoney = (v) => {
+    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+    if (v >= 1_000) return `${(v / 1_000).toFixed(0)}k`;
+    return String(v);
+  };
+
+  const isEmpty =
+    data.cartera === 0 &&
+    data.totalClientes === 0 &&
+    data.totalProductos === 0;
+
+  return (
+    <Box sx={{ p: { xs: 2, sm: 3, md: 4 }, maxWidth: 1400, mx: "auto" }}>
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        justifyContent="space-between"
+        alignItems={{ xs: "flex-start", sm: "center" }}
+        spacing={2}
+        sx={{ mb: 3 }}
+      >
+        <Box>
+          <Typography variant="h5" fontWeight={800}>
+            ¡Hola! 👋
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Resumen del negocio SurtiHogar en tiempo real.
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1.5} flexWrap="wrap">
           <Button
             variant="contained"
-            sx={{
-              display: { xs: "none", md: "flex" },
-              background: "#ff8206",
-              color: "#FFF",
-              "&:hover": { background: "#ff651c" },
-              textTransform: "none",
-              fontWeight: "normal",
-              padding: "6px 16px",
-            }}
-            onClick={handleLogout}
-            disabled={loading}
+            color="primary"
+            startIcon={<AddCardIcon />}
+            onClick={() => navigate("/ventas")}
           >
-            <LogoutIcon sx={{ mr: 1 }} />
-            {loading ? (
-              <CircularProgress size={24} color="inherit" />
-            ) : (
-              "Cerrar sesión"
-            )}
+            Nueva venta
           </Button>
-        </Toolbar>
-      </AppBar>
+          <Button
+            variant="outlined"
+            startIcon={<PersonAddAlt1Icon />}
+            onClick={() => navigate("/clientes")}
+          >
+            Cliente
+          </Button>
+          <Button
+            variant="outlined"
+            startIcon={<Inventory2Icon />}
+            onClick={() => navigate("/inventario?tab=0")}
+          >
+            Producto
+          </Button>
+        </Stack>
+      </Stack>
 
       <Box
-        component="main"
         sx={{
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          width: "100%",
-          overflow: "auto",
+          display: "grid",
+          gridTemplateColumns: {
+            xs: "1fr",
+            sm: "repeat(2, 1fr)",
+            lg: "repeat(4, 1fr)",
+          },
+          gap: 2,
+          mb: 3,
         }}
       >
-        <Box
-          mb={2}
-          textAlign="center"
-          sx={{ width: "100%", maxWidth: "1200px", px: 2 }}
-        >
-          <Typography
-            variant="h4"
-            component="h1"
-            sx={{
-              mt: 3,
-              fontWeight: "bold",
-              color: "#333",
-              marginBottom: 1,
-              fontSize: { xs: "1.4rem", sm: "1.8rem" },
-            }}
-          >
-            TuInventario
+        <KpiCard
+          title="Cartera pendiente"
+          value={formatMoney(data.cartera)}
+          icon={<PaymentsIcon />}
+          color="#005b9a"
+          hint={`${data.ventasConSaldo} ventas con saldo`}
+        />
+        <KpiCard
+          title="Clientes registrados"
+          value={data.totalClientes}
+          icon={<GroupsIcon />}
+          color="#198754"
+          hint="Cartera digitalizada"
+        />
+        <KpiCard
+          title="Productos en catálogo"
+          value={data.totalProductos}
+          icon={<Inventory2Icon />}
+          color="#ff8206"
+          hint={`${data.unidadesTotales.toLocaleString("es-CO")} unidades en stock`}
+        />
+        <KpiCard
+          title="Alertas de stock"
+          value={data.stockBajo + data.agotados}
+          icon={<WarningAmberIcon />}
+          color="#dc3545"
+          hint={`${data.agotados} agotados · ${data.stockBajo} bajo mínimo`}
+        />
+      </Box>
+
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: { xs: "1fr", md: "2fr 1fr" },
+          gap: 2,
+        }}
+      >
+        <Paper sx={{ p: 3, borderRadius: 3, border: "1px solid", borderColor: "divider" }}>
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
+            <TrendingUpIcon color="primary" />
+            <Typography variant="subtitle1" fontWeight={700}>
+              Abonos recaudados — últimos 6 meses
+            </Typography>
+          </Stack>
+          {data.evolucion.length === 0 ? (
+            <Box sx={{ py: 6, textAlign: "center" }}>
+              <Typography color="text.secondary" variant="body2">
+                Aún no hay abonos registrados. Los recaudos aparecerán aquí.
+              </Typography>
+            </Box>
+          ) : (
+            <Box sx={{ width: "100%", height: 280 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.evolucion} margin={{ top: 8, right: 8, left: 0, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="mes" tick={{ fontSize: 11 }} />
+                  <YAxis tickFormatter={tickMoney} width={48} tick={{ fontSize: 11 }} />
+                  <Tooltip
+                    formatter={(v) => formatMoney(v)}
+                    contentStyle={{ borderRadius: 8, border: "1px solid #e3e8ee" }}
+                  />
+                  <Bar dataKey="total" name="Abonado" fill="#005b9a" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </Box>
+          )}
+        </Paper>
+
+        <Paper sx={{ p: 3, borderRadius: 3, border: "1px solid", borderColor: "divider" }}>
+          <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 0.5 }}>
+            Top deudores
           </Typography>
-          <Typography
-            variant="subtitle1"
-            sx={{ color: "#555", maxWidth: 720, mx: "auto", mb: 1 }}
-          >
-            Inventario y ventas a crédito.
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+            Clientes con mayor saldo pendiente
           </Typography>
-        </Box>
-        <Box
+          {data.topDeudores.length === 0 ? (
+            <Box sx={{ py: 4, textAlign: "center" }}>
+              <Typography color="text.secondary" variant="body2">
+                Sin deuda pendiente 🎉
+              </Typography>
+            </Box>
+          ) : (
+            <List disablePadding>
+              {data.topDeudores.map((d, idx) => {
+                const ratio = d.cupo > 0 ? Math.min(100, (d.saldo / d.cupo) * 100) : 0;
+                return (
+                  <React.Fragment key={d.id || idx}>
+                    {idx > 0 && <Divider component="li" />}
+                    <ListItem disableGutters sx={{ py: 1.25 }}>
+                      <ListItemAvatar>
+                        <Avatar sx={{ bgcolor: "primary.light", fontWeight: 700 }}>
+                          {d.nombre.charAt(0).toUpperCase()}
+                        </Avatar>
+                      </ListItemAvatar>
+                      <ListItemText
+                        disableTypography
+                        primary={
+                          <Stack direction="row" justifyContent="space-between" alignItems="center">
+                            <Typography variant="body2" fontWeight={600} noWrap>
+                              {d.nombre}
+                            </Typography>
+                            <Typography variant="body2" fontWeight={700} color="warning.dark">
+                              {formatMoney(d.saldo)}
+                            </Typography>
+                          </Stack>
+                        }
+                        secondary={
+                          d.cupo > 0 ? (
+                            <Box>
+                              <LinearProgress
+                                variant="determinate"
+                                value={ratio}
+                                color={ratio >= 90 ? "error" : ratio >= 70 ? "warning" : "primary"}
+                                sx={{ mt: 0.5, height: 6, borderRadius: 3 }}
+                              />
+                              <Typography variant="caption" color="text.secondary">
+                                {ratio.toFixed(0)}% del cupo ({formatMoney(d.cupo)})
+                              </Typography>
+                            </Box>
+                          ) : (
+                            <Typography variant="caption" color="text.secondary">
+                              Sin cupo definido
+                            </Typography>
+                          )
+                        }
+                      />
+                    </ListItem>
+                  </React.Fragment>
+                );
+              })}
+            </List>
+          )}
+        </Paper>
+      </Box>
+
+      {isEmpty && (
+        <Paper
           sx={{
-            display: "flex",
-            flexDirection: "row",
-            flexWrap: "wrap",
-            justifyContent: "center",
-            gap: 3,
-            width: "100%",
-            maxWidth: "1200px",
-            mb: 4,
-            padding: 2,
+            mt: 3,
+            p: 4,
+            borderRadius: 3,
+            border: "1px dashed",
+            borderColor: "primary.light",
+            textAlign: "center",
+            bgcolor: "rgba(0,91,154,0.04)",
           }}
         >
-          {moduleCards.map((m) => (
-            <CardSystem
-              key={m.link}
-              name={m.name}
-              bg={m.bg}
-              link={m.link}
-              description={m.description}
-              icon={m.icon}
-            />
-          ))}
-        </Box>
-      </Box>
+          <Typography variant="h6" fontWeight={700} gutterBottom>
+            Empieza a usar TuInventario
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Registra tu primer cliente, agrega productos al catálogo y crea ventas a crédito.
+          </Typography>
+          <Stack direction="row" spacing={1.5} justifyContent="center" flexWrap="wrap">
+            <Button variant="contained" onClick={() => navigate("/clientes")}>
+              Registrar cliente
+            </Button>
+            <Button variant="outlined" onClick={() => navigate("/inventario?tab=0")}>
+              Crear producto
+            </Button>
+          </Stack>
+        </Paper>
+      )}
 
-      <Box
-        component="footer"
+      <Paper
         sx={{
-          flexShrink: 0,
-          py: 2,
-          px: 2,
-          backgroundColor: (theme) =>
-            theme.palette.mode === "light"
-              ? theme.palette.grey[200]
-              : theme.palette.grey[800],
-          textAlign: "center",
+          mt: 4,
+          p: 2.5,
+          borderRadius: 3,
+          border: "1px solid",
+          borderColor: "divider",
+          display: "flex",
+          flexDirection: { xs: "column", sm: "row" },
+          alignItems: { xs: "flex-start", sm: "center" },
+          justifyContent: "space-between",
+          gap: 2,
         }}
       >
-        <Typography variant="body2" color="text.secondary">
-          © {new Date().getFullYear()} TuInventario
-        </Typography>
-      </Box>
+        <Box>
+          <Typography variant="subtitle1" fontWeight={700}>
+            Respaldo de datos
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            La app guarda todo en este navegador. Exporta un respaldo y guárdalo si cambias de
+            dispositivo o limpias el caché.
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1.5}>
+          <Button variant="outlined" startIcon={<FileDownloadIcon />} onClick={handleExport}>
+            Exportar JSON
+          </Button>
+          <Button variant="outlined" startIcon={<FileUploadIcon />} onClick={handlePickImport}>
+            Importar JSON
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={handleImportFile}
+          />
+        </Stack>
+      </Paper>
+
+      <Stack
+        direction="row"
+        spacing={1}
+        flexWrap="wrap"
+        useFlexGap
+        sx={{ mt: 3, color: "text.secondary" }}
+      >
+        <Chip size="small" variant="outlined" label={`${data.totalProductos} productos en catálogo`} />
+        <Chip size="small" variant="outlined" label={`${data.unidadesTotales.toLocaleString("es-CO")} uds. totales`} />
+        <Chip size="small" variant="outlined" label="Datos locales (localStorage)" />
+      </Stack>
     </Box>
   );
+}
+
+export default function Home() {
+  return <BoxAdmin content={<DashboardContent />} />;
 }

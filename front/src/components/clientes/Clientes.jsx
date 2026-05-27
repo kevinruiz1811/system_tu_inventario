@@ -25,6 +25,7 @@ import FirstPageIcon from "@mui/icons-material/FirstPage";
 import LastPageIcon from "@mui/icons-material/LastPage";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
+import { useNavigate } from "react-router-dom";
 
 const LOCAL_STORAGE_KEY = "clientes_data";
 
@@ -38,6 +39,7 @@ const defaultCliente = {
 };
 
 const ClientesGestion = () => {
+  const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [filtered, setFiltered] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -46,23 +48,32 @@ const ClientesGestion = () => {
   const [open, setOpen] = useState(false);
   const [openEditar, setOpenEditar] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
-  const [openVer, setOpenVer] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [form, setForm] = useState(defaultCliente);
 
+  const [loaded, setLoaded] = useState(false);
+
   useEffect(() => {
-    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (stored) {
-      const data = JSON.parse(stored);
-      setItems(data);
-      setFiltered(data);
+    try {
+      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (stored) {
+        const data = JSON.parse(stored);
+        if (Array.isArray(data)) {
+          setItems(data);
+          setFiltered(data);
+        }
+      }
+    } catch {
+      // ignore
     }
+    setLoaded(true);
     setLoading(false);
   }, []);
 
   useEffect(() => {
+    if (!loaded) return;
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
-  }, [items]);
+  }, [items, loaded]);
 
   useEffect(() => {
     setFiltered(
@@ -182,10 +193,8 @@ const ClientesGestion = () => {
                       <TableCell align="right">
                         <IconButton
                           color="primary"
-                          onClick={() => {
-                            setForm(c);
-                            setOpenVer(true);
-                          }}
+                          onClick={() => navigate(`/clientes/${c.id}`)}
+                          title="Ver detalle, ventas y cartera"
                         >
                           <VisibilityIcon />
                         </IconButton>
@@ -262,19 +271,6 @@ const ClientesGestion = () => {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={openVer} onClose={() => setOpenVer(false)} fullWidth maxWidth="sm">
-        <DialogTitle>Detalle del cliente</DialogTitle>
-        <DialogContent>
-          <Typography><b>Nombre:</b> {form.nombre}</Typography>
-          <Typography><b>Documento:</b> {form.documento}</Typography>
-          <Typography><b>Teléfono:</b> {form.telefono}</Typography>
-          <Typography><b>Dirección:</b> {form.direccion}</Typography>
-          <Typography><b>Cupo crédito:</b> {form.cupo_credito}</Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpenVer(false)}>Cerrar</Button>
-        </DialogActions>
-      </Dialog>
     </Box>
   );
 };

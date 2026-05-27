@@ -23,10 +23,16 @@ import VisibilityIcon from "@mui/icons-material/Visibility";
 import EditIcon from "@mui/icons-material/Edit";
 import FirstPageIcon from "@mui/icons-material/FirstPage";
 import LastPageIcon from "@mui/icons-material/LastPage";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
+import AddIcon from "@mui/icons-material/Add";
+import RemoveIcon from "@mui/icons-material/Remove";
+import { Chip, Stack, Tooltip } from "@mui/material";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
+import { formatMoney } from "../../utils/ventasFinance";
 
 const LOCAL_STORAGE_KEY = "productos_data";
+const LEGACY_STOCK_KEY = "stock_data";
 
 const defaultProduct = {
   id: null,
@@ -35,7 +41,63 @@ const defaultProduct = {
   categoria: "",
   cantidad: "",
   precio: "",
+  stock_minimo: "5",
 };
+
+function stockEstado(producto) {
+  const cant = Number(producto.cantidad) || 0;
+  const minimo = Number(producto.stock_minimo) || 0;
+  if (cant === 0) return { label: "Agotado", color: "error" };
+  if (minimo > 0 && cant <= minimo)
+    return { label: `Stock bajo (≤${minimo})`, color: "warning" };
+  return { label: "OK", color: "success" };
+}
+
+/** Mezcla productos del catálogo viejo (stock_data) en productos_data una sola vez. */
+function migrarLegacyStock() {
+  try {
+    const legacyRaw = localStorage.getItem(LEGACY_STOCK_KEY);
+    if (!legacyRaw) return null;
+    const legacy = JSON.parse(legacyRaw);
+    if (!Array.isArray(legacy) || legacy.length === 0) {
+      localStorage.removeItem(LEGACY_STOCK_KEY);
+      return null;
+    }
+    const currentRaw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    const current = currentRaw ? JSON.parse(currentRaw) : [];
+    const byCode = new Map();
+    for (const p of current) {
+      if (p && p.codigo) byCode.set(String(p.codigo), p);
+    }
+    let added = 0;
+    let mergedQty = 0;
+    for (const row of legacy) {
+      const code = row.codigo ? String(row.codigo) : null;
+      if (code && byCode.has(code)) {
+        const existing = byCode.get(code);
+        existing.cantidad =
+          (Number(existing.cantidad) || 0) + (Number(row.cantidad) || 0);
+        mergedQty += 1;
+      } else {
+        current.push({
+          id: row.id ?? Date.now() + Math.random(),
+          nombre: row.nombre || "",
+          codigo: row.codigo || "",
+          categoria: row.categoria || "",
+          cantidad: row.cantidad ?? "",
+          precio: row.precio ?? "",
+          stock_minimo: row.stock_minimo ?? "5",
+        });
+        added += 1;
+      }
+    }
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(current));
+    localStorage.removeItem(LEGACY_STOCK_KEY);
+    return { added, mergedQty };
+  } catch {
+    return null;
+  }
+}
 
 export const ProductsGestion = () => {
   const [productos, setProductos] = useState([]);
@@ -49,20 +111,41 @@ export const ProductsGestion = () => {
   const [openVer, setOpenVer] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [formProduct, setFormProduct] = useState(defaultProduct);
+  const [loaded, setLoaded] = useState(false);
+  const [openMovimiento, setOpenMovimiento] = useState(null); // { tipo: 'entrada'|'salida', producto }
+  const [movimientoForm, setMovimientoForm] = useState({ cantidad: "", nota: "" });
 
   useEffect(() => {
-    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (stored) {
-      const data = JSON.parse(stored);
-      setProductos(data);
-      setFilteredProductos(data);
+    const migration = migrarLegacyStock();
+    try {
+      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (stored) {
+        const data = JSON.parse(stored);
+        if (Array.isArray(data)) {
+          setProductos(data);
+          setFilteredProductos(data);
+        }
+      }
+    } catch {
+      // ignore
     }
+    setLoaded(true);
     setLoading(false);
+    if (migration && (migration.added > 0 || migration.mergedQty > 0)) {
+      Swal.fire({
+        icon: "info",
+        title: "Datos antiguos migrados",
+        html: `Se unificó tu antigua sección de Existencias en el catálogo de productos.<br/><br/>
+              <b>${migration.added}</b> productos nuevos importados.<br/>
+              <b>${migration.mergedQty}</b> productos existentes recibieron cantidad sumada.`,
+      });
+    }
   }, []);
 
   useEffect(() => {
+    if (!loaded) return;
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(productos));
-  }, [productos]);
+  }, [productos, loaded]);
 
   useEffect(() => {
     setFilteredProductos(
@@ -159,6 +242,55 @@ export const ProductsGestion = () => {
     handleClose();
   };
 
+  const handleOpenMovimiento = (producto, tipo) => {
+    setOpenMovimiento({ producto, tipo });
+    setMovimientoForm({ cantidad: "", nota: "" });
+  };
+
+  const handleCloseMovimiento = () => {
+    setOpenMovimiento(null);
+    setMovimientoForm({ cantidad: "", nota: "" });
+  };
+
+  const handleSaveMovimiento = () => {
+    if (!openMovimiento) return;
+    const { producto, tipo } = openMovimiento;
+    const cant = Number(movimientoForm.cantidad);
+    if (Number.isNaN(cant) || cant <= 0) {
+      Swal.fire({
+        icon: "warning",
+        title: "Cantidad inválida",
+        text: "Indica un número mayor a cero.",
+      });
+      return;
+    }
+    const actual = Number(producto.cantidad) || 0;
+    const nueva = tipo === "entrada" ? actual + cant : actual - cant;
+    if (nueva < 0) {
+      Swal.fire({
+        icon: "warning",
+        title: "No alcanza el stock",
+        text: `Stock actual: ${actual}. No puedes registrar una salida de ${cant}.`,
+      });
+      return;
+    }
+    setProductos(
+      productos.map((p) =>
+        p.id === producto.id ? { ...p, cantidad: String(nueva) } : p,
+      ),
+    );
+    Swal.fire({
+      icon: "success",
+      title: tipo === "entrada" ? "Entrada registrada" : "Salida registrada",
+      text: `${producto.nombre}: ${actual} → ${nueva}`,
+      toast: true,
+      position: "top-end",
+      timer: 2200,
+      showConfirmButton: false,
+    });
+    handleCloseMovimiento();
+  };
+
   const handleEditProduct = () => {
     if (
       !formProduct.nombre ||
@@ -213,8 +345,9 @@ export const ProductsGestion = () => {
               <TableCell>Nombre</TableCell>
               <TableCell>Código</TableCell>
               <TableCell>Categoría</TableCell>
-              <TableCell>Cantidad</TableCell>
-              <TableCell>Precio</TableCell>
+              <TableCell align="right">Cantidad</TableCell>
+              <TableCell align="right">Precio</TableCell>
+              <TableCell>Estado</TableCell>
               <TableCell align="right">Acciones</TableCell>
             </TableRow>
           </TableHead>
@@ -222,36 +355,76 @@ export const ProductsGestion = () => {
             {loading
               ? Array.from(new Array(5)).map((_, index) => (
                   <TableRow key={index}>
-                    <TableCell colSpan={6}>
+                    <TableCell colSpan={7}>
                       <Skeleton />
                     </TableCell>
                   </TableRow>
                 ))
               : filteredProductos
                   .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
-                  .map((producto) => (
-                    <TableRow key={producto.id}>
-                      <TableCell>{producto.nombre}</TableCell>
-                      <TableCell>{producto.codigo}</TableCell>
-                      <TableCell>{producto.categoria}</TableCell>
-                      <TableCell>{producto.cantidad}</TableCell>
-                      <TableCell>{producto.precio}</TableCell>
-                      <TableCell align="right">
-                        <IconButton
-                          color="primary"
-                          onClick={() => handleOpenVer(producto.id)}
-                        >
-                          <VisibilityIcon />
-                        </IconButton>
-                        <IconButton
-                          color="secondary"
-                          onClick={() => handleOpenEditar(producto.id)}
-                        >
-                          <EditIcon />
-                        </IconButton>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  .map((producto) => {
+                    const estado = stockEstado(producto);
+                    return (
+                      <TableRow key={producto.id} hover>
+                        <TableCell>{producto.nombre}</TableCell>
+                        <TableCell>{producto.codigo}</TableCell>
+                        <TableCell>{producto.categoria}</TableCell>
+                        <TableCell align="right">
+                          <Stack direction="row" alignItems="center" justifyContent="flex-end" spacing={0.5}>
+                            {estado.color !== "success" && (
+                              <Tooltip title={estado.label}>
+                                <WarningAmberIcon fontSize="small" color={estado.color} />
+                              </Tooltip>
+                            )}
+                            <span>{producto.cantidad}</span>
+                          </Stack>
+                        </TableCell>
+                        <TableCell align="right">{producto.precio}</TableCell>
+                        <TableCell>
+                          <Chip
+                            size="small"
+                            label={estado.label}
+                            color={estado.color}
+                            variant={estado.color === "success" ? "outlined" : "filled"}
+                          />
+                        </TableCell>
+                        <TableCell align="right">
+                          <Tooltip title="Sumar stock (entrada)">
+                            <IconButton
+                              color="success"
+                              size="small"
+                              onClick={() => handleOpenMovimiento(producto, "entrada")}
+                            >
+                              <AddIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title="Restar stock (salida)">
+                            <IconButton
+                              color="warning"
+                              size="small"
+                              onClick={() => handleOpenMovimiento(producto, "salida")}
+                            >
+                              <RemoveIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                          <IconButton
+                            color="primary"
+                            size="small"
+                            onClick={() => handleOpenVer(producto.id)}
+                          >
+                            <VisibilityIcon fontSize="small" />
+                          </IconButton>
+                          <IconButton
+                            color="secondary"
+                            size="small"
+                            onClick={() => handleOpenEditar(producto.id)}
+                          >
+                            <EditIcon fontSize="small" />
+                          </IconButton>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
           </TableBody>
         </Table>
       </TableContainer>
@@ -329,6 +502,16 @@ export const ProductsGestion = () => {
             value={formProduct.precio}
             onChange={handleFormChange}
           />
+          <TextField
+            margin="dense"
+            label="Stock mínimo (alerta cuando baje a este valor)"
+            name="stock_minimo"
+            type="number"
+            fullWidth
+            value={formProduct.stock_minimo}
+            onChange={handleFormChange}
+            helperText="Por debajo de este número se mostrará alerta naranja."
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={handleClose}>Cancelar</Button>
@@ -383,6 +566,15 @@ export const ProductsGestion = () => {
             value={formProduct.precio}
             onChange={handleFormChange}
           />
+          <TextField
+            margin="dense"
+            label="Stock mínimo (alerta cuando baje a este valor)"
+            name="stock_minimo"
+            type="number"
+            fullWidth
+            value={formProduct.stock_minimo}
+            onChange={handleFormChange}
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseEditar}>Cancelar</Button>
@@ -400,9 +592,70 @@ export const ProductsGestion = () => {
           <Typography><b>Categoría:</b> {formProduct.categoria}</Typography>
           <Typography><b>Cantidad:</b> {formProduct.cantidad}</Typography>
           <Typography><b>Precio:</b> {formProduct.precio}</Typography>
+          <Typography><b>Stock mínimo:</b> {formProduct.stock_minimo || "—"}</Typography>
         </DialogContent>
         <DialogActions>
           <Button onClick={handleCloseVer}>Cerrar</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={!!openMovimiento}
+        onClose={handleCloseMovimiento}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle>
+          {openMovimiento?.tipo === "entrada" ? "Entrada de stock" : "Salida de stock"}
+          {openMovimiento ? ` — ${openMovimiento.producto.nombre}` : ""}
+        </DialogTitle>
+        <DialogContent>
+          {openMovimiento && (
+            <Box sx={{ mb: 2 }}>
+              <Typography variant="body2" color="text.secondary">
+                Stock actual: <b>{openMovimiento.producto.cantidad}</b>
+                {openMovimiento.producto.precio
+                  ? ` · Precio: ${formatMoney(openMovimiento.producto.precio)}`
+                  : ""}
+              </Typography>
+            </Box>
+          )}
+          <TextField
+            autoFocus
+            margin="dense"
+            label={openMovimiento?.tipo === "entrada" ? "Cantidad que ingresa" : "Cantidad que sale"}
+            type="number"
+            fullWidth
+            value={movimientoForm.cantidad}
+            onChange={(e) =>
+              setMovimientoForm({ ...movimientoForm, cantidad: e.target.value })
+            }
+            inputProps={{ min: 1 }}
+          />
+          <TextField
+            margin="dense"
+            label="Nota (opcional)"
+            fullWidth
+            value={movimientoForm.nota}
+            onChange={(e) =>
+              setMovimientoForm({ ...movimientoForm, nota: e.target.value })
+            }
+            placeholder={
+              openMovimiento?.tipo === "entrada"
+                ? "Ej: compra a proveedor, devolución"
+                : "Ej: venta directa, ajuste por daño"
+            }
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleCloseMovimiento}>Cancelar</Button>
+          <Button
+            onClick={handleSaveMovimiento}
+            variant="contained"
+            color={openMovimiento?.tipo === "entrada" ? "success" : "warning"}
+          >
+            {openMovimiento?.tipo === "entrada" ? "Sumar al stock" : "Restar del stock"}
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

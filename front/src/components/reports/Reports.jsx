@@ -47,7 +47,7 @@ import {
 const LOCAL_STORAGE_KEY = "reports_data";
 const VENTAS_KEY = "ventas_credito_data";
 const CLIENTES_KEY = "clientes_data";
-const STOCK_KEY = "stock_data";
+const PRODUCTS_KEY = "productos_data";
 
 const CHART_COLORS = [
   "#1976d2",
@@ -112,16 +112,16 @@ function buildChartSeries(reports, ventasNorm, clientes) {
     .sort((a, b) => b.saldo - a.saldo)
     .slice(0, 10);
 
-  let stockRows = [];
+  let productosRows = [];
   try {
-    const raw = localStorage.getItem(STOCK_KEY);
-    stockRows = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(stockRows)) stockRows = [];
+    const raw = localStorage.getItem(PRODUCTS_KEY);
+    productosRows = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(productosRows)) productosRows = [];
   } catch {
-    stockRows = [];
+    productosRows = [];
   }
   const catAcc = {};
-  for (const row of stockRows) {
+  for (const row of productosRows) {
     const cat = (row.categoria || "").trim() || "Sin categoría";
     catAcc[cat] = (catAcc[cat] || 0) + (Number(row.cantidad) || 0);
   }
@@ -323,19 +323,29 @@ const ReportsGestion = () => {
   const [formReport, setFormReport] = useState(defaultReport);
   const [chartTick, setChartTick] = useState(0);
 
+  const [loaded, setLoaded] = useState(false);
+
   useEffect(() => {
-    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (stored) {
-      const data = JSON.parse(stored);
-      setReports(data);
-      setFilteredReports(data);
+    try {
+      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (stored) {
+        const data = JSON.parse(stored);
+        if (Array.isArray(data)) {
+          setReports(data);
+          setFilteredReports(data);
+        }
+      }
+    } catch {
+      // ignore
     }
+    setLoaded(true);
     setLoading(false);
   }, []);
 
   useEffect(() => {
+    if (!loaded) return;
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(reports));
-  }, [reports]);
+  }, [reports, loaded]);
 
   useEffect(() => {
     const bump = () => setChartTick((n) => n + 1);

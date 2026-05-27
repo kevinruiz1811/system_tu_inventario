@@ -3,220 +3,197 @@ import {
   Box,
   Drawer,
   List,
-  ListItem,
   ListItemButton,
+  ListItemIcon,
   ListItemText,
+  Typography,
   Divider,
-  IconButton,
-  Collapse,
-  CircularProgress,
+  useTheme,
 } from "@mui/material";
-import {
-  ExitToApp as ExitToAppIcon,
-  ExpandLess,
-  ExpandMore,
-  Menu as MenuIcon,
-} from "@mui/icons-material";
-import { Link, useNavigate } from "react-router-dom";
+import DashboardIcon from "@mui/icons-material/Dashboard";
+import Inventory2Icon from "@mui/icons-material/Inventory2";
+import PersonAddAlt1Icon from "@mui/icons-material/PersonAddAlt1";
+import PointOfSaleIcon from "@mui/icons-material/PointOfSale";
+import AssessmentIcon from "@mui/icons-material/Assessment";
+import PeopleIcon from "@mui/icons-material/People";
+import LogoutIcon from "@mui/icons-material/Logout";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import Logo from "../../assets/SurtiHogarAzul.png";
 
-const Sidebar = ({ isOpen, onToggle }) => {
+export const SIDEBAR_WIDTH = 248;
+
+const navItems = [
+  { text: "Dashboard", to: "/home", icon: <DashboardIcon /> },
+  { text: "Inventario", to: "/inventario", icon: <Inventory2Icon /> },
+  { text: "Clientes", to: "/clientes", icon: <PersonAddAlt1Icon /> },
+  { text: "Ventas a crédito", to: "/ventas", icon: <PointOfSaleIcon /> },
+  { text: "Reportes", to: "/reportes", icon: <AssessmentIcon /> },
+  { text: "Usuarios", to: "/usuarios", icon: <PeopleIcon /> },
+];
+
+function isActive(pathname, to) {
+  if (to === "/home") return pathname === "/home" || pathname === "/";
+  return pathname.startsWith(to);
+}
+
+function SidebarContent({ onNavigate }) {
+  const location = useLocation();
   const navigate = useNavigate();
-  const [loading, setLoading] = React.useState(false);
+  const theme = useTheme();
 
   const handleLogout = () => {
-    setLoading(true);
     localStorage.removeItem("access_token");
     localStorage.removeItem("rol");
     localStorage.removeItem("sidebar");
-    navigate("/");
-    window.location.reload();
-    setLoading(false);
-  };
-
-  const sections = [
-    {
-      title: "Inventario",
-      items: [
-        { text: "Catálogo de productos", link: "/inventario?tab=0" },
-        { text: "Existencias", link: "/inventario?tab=1" },
-      ],
-    },
-    {
-      title: "Cartera y ventas",
-      items: [
-        { text: "Clientes", link: "/clientes" },
-        { text: "Ventas a crédito", link: "/ventas" },
-      ],
-    },
-    {
-      title: "Informes y administración",
-      items: [
-        { text: "Reportes", link: "/reportes" },
-        { text: "Usuarios", link: "/usuarios" },
-      ],
-    },
-  ];
-
-  const [openSection, setOpenSection] = React.useState(null);
-  const [openSubmenu, setOpenSubmenu] = React.useState({});
-
-  const handleToggleSection = (sectionTitle) => {
-    setOpenSection((prev) => (prev === sectionTitle ? null : sectionTitle));
-  };
-
-  const handleToggleSubmenu = (itemText) => {
-    setOpenSubmenu((prev) => ({
-      ...prev,
-      [itemText]: !prev[itemText],
-    }));
+    navigate("/", { replace: true });
   };
 
   return (
-    <Drawer
-      variant="persistent"
-      anchor="left"
-      open={isOpen}
-      onClose={onToggle}
+    <Box
       sx={{
-        width: isOpen ? 140 : 0, // Cambiar ancho según estado
-        flexShrink: 0,
-        transition: "width 0.3s", // Transición suave
-        "& .MuiDrawer-paper": {
-          width: isOpen ? 165 : 0, // Cambiar ancho según estado
-          boxSizing: "border-box",
-          backgroundColor: "#FAFAFA",
-          overflowX: isOpen ? "visible" : "hidden", // Evita que el contenido se desborde
-        },
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        bgcolor: "#ffffff",
       }}
     >
       <Box
         sx={{
-          flexDirection: "column",
+          px: 2.5,
+          py: 2,
           display: "flex",
           alignItems: "center",
-          justifyContent: "space-between",
-          padding: 1.5,
-          backgroundColor: "#005b9a",
+          gap: 1.5,
+          borderBottom: `1px solid ${theme.palette.divider}`,
         }}
       >
-        <IconButton onClick={onToggle}>
-          <MenuIcon sx={{ fontSize: 30, color: "white" }} />
-        </IconButton>
-      </Box>
-      <Divider />
-      <List>
-        {sections.map((section, index) => (
-          <Box my={1} key={index}>
-            <ListItemButton
-              sx={{
-                backgroundColor: "#005b9a",
-                color: "#fff",
-                "&:hover": { backgroundColor: "#0d6efd" },
-              }}
-              onClick={() => handleToggleSection(section.title)}
-            >
-              <ListItemText primary={section.title} />
-              {openSection === section.title ? <ExpandLess /> : <ExpandMore />}
-            </ListItemButton>
-            <Collapse
-              in={openSection === section.title}
-              timeout="auto"
-              unmountOnExit
-            >
-              <List
-                component="div"
-                disablePadding
-                sx={{ background: "#d9d9d98a" }}
-              >
-                {section.items.map((item, itemIndex) => (
-                  <Box key={itemIndex}>
-                    <ListItemButton
-                      onClick={() => handleToggleSubmenu(item.text)}
-                      component={item.link ? Link : "div"}
-                      to={item.link || "#"}
-                    >
-                      <ListItemText
-                        primary={item.text}
-                        sx={{
-                          textAlign: "center",
-                          "&:hover": {
-                            borderBottom: "1px solid #000",
-                          },
-                        }}
-                      />
-                      {item.subitems ? (
-                        openSubmenu[item.text] ? (
-                          <ExpandLess />
-                        ) : (
-                          <ExpandMore />
-                        )
-                      ) : null}
-                    </ListItemButton>
-                    {item.subitems && (
-                      <Collapse
-                        in={openSubmenu[item.text]}
-                        timeout="auto"
-                        unmountOnExit
-                      >
-                        <List
-                          component="div"
-                          disablePadding
-                          sx={{ background: "#d9d9d98a" }}
-                        >
-                          {item.subitems.map((subitem, subitemIndex) => (
-                            <ListItem
-                              key={subitemIndex}
-                              disablePadding
-                              sx={{
-                                textAlign: "center",
-                                "&:hover": {
-                                  borderBottom: "1px solid #000",
-                                },
-                              }}
-                            >
-                              <ListItemButton
-                                sx={{ pl: 4 }}
-                                component={Link}
-                                to={subitem.link}
-                              >
-                                <ListItemText primary={subitem.text} />
-                              </ListItemButton>
-                            </ListItem>
-                          ))}
-                        </List>
-                      </Collapse>
-                    )}
-                  </Box>
-                ))}
-              </List>
-            </Collapse>
-            <Divider />
-          </Box>
-        ))}
-      </List>
-      <Box sx={{ flexGrow: 1 }} />
-      <Box sx={{ padding: 2 }}>
-        <IconButton
+        <Box
           sx={{
+            width: 40,
+            height: 40,
+            borderRadius: "10px",
+            bgcolor: "#eaf2fa",
             display: "flex",
+            alignItems: "center",
             justifyContent: "center",
-            width: "100%",
-            fontSize: 19,
+            overflow: "hidden",
           }}
-          onClick={handleLogout}
-          disabled={loading}
         >
-          {loading ? (
-            <CircularProgress size={24} />
-          ) : (
-            <>
-              <ExitToAppIcon /> Cerrar sesión
-            </>
-          )}
-        </IconButton>
+          <img src={Logo} alt="SurtiHogar" style={{ height: 30 }} />
+        </Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="subtitle1" fontWeight={700} noWrap>
+            TuInventario
+          </Typography>
+          <Typography variant="caption" color="text.secondary" noWrap>
+            SurtiHogar · Sibaté
+          </Typography>
+        </Box>
       </Box>
+
+      <List sx={{ px: 1.5, py: 2, flex: 1 }}>
+        <Typography
+          variant="overline"
+          color="text.secondary"
+          sx={{ pl: 1.5, fontWeight: 700, letterSpacing: "0.08em" }}
+        >
+          Navegación
+        </Typography>
+        {navItems.map((item) => {
+          const active = isActive(location.pathname, item.to);
+          return (
+            <ListItemButton
+              key={item.to}
+              component={Link}
+              to={item.to}
+              onClick={onNavigate}
+              sx={{
+                mt: 0.5,
+                borderRadius: 2,
+                px: 1.5,
+                py: 1,
+                color: active ? "primary.main" : "text.primary",
+                bgcolor: active ? "rgba(0,91,154,0.08)" : "transparent",
+                "&:hover": {
+                  bgcolor: active ? "rgba(0,91,154,0.12)" : "action.hover",
+                },
+              }}
+            >
+              <ListItemIcon
+                sx={{
+                  minWidth: 36,
+                  color: active ? "primary.main" : "text.secondary",
+                }}
+              >
+                {item.icon}
+              </ListItemIcon>
+              <ListItemText
+                primary={item.text}
+                primaryTypographyProps={{
+                  fontWeight: active ? 700 : 500,
+                  fontSize: "0.92rem",
+                }}
+              />
+            </ListItemButton>
+          );
+        })}
+      </List>
+
+      <Divider />
+      <Box sx={{ p: 1.5 }}>
+        <ListItemButton
+          onClick={handleLogout}
+          sx={{
+            borderRadius: 2,
+            color: "error.main",
+            "&:hover": { bgcolor: "rgba(220,53,69,0.08)" },
+          }}
+        >
+          <ListItemIcon sx={{ minWidth: 36, color: "error.main" }}>
+            <LogoutIcon />
+          </ListItemIcon>
+          <ListItemText
+            primary="Cerrar sesión"
+            primaryTypographyProps={{ fontSize: "0.92rem", fontWeight: 600 }}
+          />
+        </ListItemButton>
+      </Box>
+    </Box>
+  );
+}
+
+export default function Sidebar({ mobileOpen, onMobileClose, isSmallScreen }) {
+  if (isSmallScreen) {
+    return (
+      <Drawer
+        variant="temporary"
+        anchor="left"
+        open={mobileOpen}
+        onClose={onMobileClose}
+        ModalProps={{ keepMounted: true }}
+        sx={{
+          "& .MuiDrawer-paper": { width: SIDEBAR_WIDTH },
+        }}
+      >
+        <SidebarContent onNavigate={onMobileClose} />
+      </Drawer>
+    );
+  }
+
+  return (
+    <Drawer
+      variant="permanent"
+      anchor="left"
+      sx={{
+        width: SIDEBAR_WIDTH,
+        flexShrink: 0,
+        "& .MuiDrawer-paper": {
+          width: SIDEBAR_WIDTH,
+          boxSizing: "border-box",
+        },
+      }}
+    >
+      <SidebarContent />
     </Drawer>
   );
-};
-
-export default Sidebar;
+}

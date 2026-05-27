@@ -49,19 +49,29 @@ const UsersGestion = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [formUser, setFormUser] = useState(defaultUser);
 
+  const [loaded, setLoaded] = useState(false);
+
   useEffect(() => {
-    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (stored) {
-      const data = JSON.parse(stored);
-      setUsers(data);
-      setFilteredUsers(data);
+    try {
+      const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (stored) {
+        const data = JSON.parse(stored);
+        if (Array.isArray(data)) {
+          setUsers(data);
+          setFilteredUsers(data);
+        }
+      }
+    } catch {
+      // ignore
     }
+    setLoaded(true);
     setLoading(false);
   }, []);
 
   useEffect(() => {
+    if (!loaded) return;
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(users));
-  }, [users]);
+  }, [users, loaded]);
 
   useEffect(() => {
     setFilteredUsers(
