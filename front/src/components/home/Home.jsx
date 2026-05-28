@@ -13,6 +13,9 @@ import {
   ListItemText,
   Avatar,
   LinearProgress,
+  IconButton,
+  Tooltip as MuiTooltip,
+  Skeleton,
 } from "@mui/material";
 import {
   ResponsiveContainer,
@@ -30,8 +33,7 @@ import PaymentsIcon from "@mui/icons-material/Payments";
 import GroupsIcon from "@mui/icons-material/Groups";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
-import FileDownloadIcon from "@mui/icons-material/FileDownload";
-import FileUploadIcon from "@mui/icons-material/FileUpload";
+import RefreshIcon from "@mui/icons-material/Refresh";
 import { useNavigate } from "react-router-dom";
 import Swal from "sweetalert2";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
@@ -40,27 +42,9 @@ import {
   normalizeVenta,
   formatMoney,
 } from "../../utils/ventasFinance";
-import {
-  downloadBackup,
-  applyBackup,
-  readFileAsJSON,
-} from "../../utils/backup";
-
-const VENTAS_KEY = "ventas_credito_data";
-const CLIENTES_KEY = "clientes_data";
-const PRODUCTS_KEY = "productos_data";
+import { api, extractValidationMessage } from "../../utils/api";
 
 const UMBRAL_STOCK_FALLBACK = 5;
-
-function safeParse(key) {
-  try {
-    const raw = localStorage.getItem(key);
-    const data = raw ? JSON.parse(raw) : [];
-    return Array.isArray(data) ? data : [];
-  } catch {
-    return [];
-  }
-}
 
 function contarAlertasStock(productos) {
   let bajos = 0;
@@ -74,7 +58,7 @@ function contarAlertasStock(productos) {
   return { bajos, agotados };
 }
 
-function KpiCard({ title, value, icon, color, hint }) {
+function KpiCard({ title, value, icon, color, hint, loading }) {
   return (
     <Paper
       sx={{
@@ -97,7 +81,6 @@ function KpiCard({ title, value, icon, color, hint }) {
             width: 40,
             height: 40,
             borderRadius: 2,
-            bgcolor: `${color}.lighter`,
             color: `${color}.main`,
             display: "flex",
             alignItems: "center",
@@ -108,9 +91,13 @@ function KpiCard({ title, value, icon, color, hint }) {
           {icon}
         </Box>
       </Stack>
-      <Typography variant="h4" fontWeight={800} sx={{ lineHeight: 1.1 }}>
-        {value}
-      </Typography>
+      {loading ? (
+        <Skeleton variant="rounded" height={42} />
+      ) : (
+        <Typography variant="h4" fontWeight={800} sx={{ lineHeight: 1.1 }}>
+          {value}
+        </Typography>
+      )}
       {hint && (
         <Typography variant="caption" color="text.secondary">
           {hint}
@@ -137,78 +124,54 @@ function buildMonthlySeries(ventas) {
 
 function DashboardContent() {
   const navigate = useNavigate();
-  const [tick, setTick] = useState(0);
-  const fileInputRef = React.useRef(null);
-
-  const handleExport = () => {
-    try {
-      downloadBackup();
-      Swal.fire({
-        icon: "success",
-        title: "Respaldo descargado",
-        toast: true,
-        position: "top-end",
-        timer: 2200,
-        showConfirmButton: false,
-      });
-    } catch (err) {
-      Swal.fire({ icon: "error", title: "Error", text: err?.message || String(err) });
-    }
-  };
-
-  const handlePickImport = () => fileInputRef.current?.click();
-
-  const handleImportFile = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    let parsed;
-    try {
-      parsed = await readFileAsJSON(file);
-    } catch {
-      Swal.fire({ icon: "error", title: "Archivo inválido", text: "No se pudo leer el JSON." });
-      return;
-    }
-    const confirm = await Swal.fire({
-      icon: "warning",
-      title: "¿Cómo importar?",
-      text: "Puedes reemplazar tus datos actuales o combinarlos con los del archivo.",
-      showCancelButton: true,
-      showDenyButton: true,
-      confirmButtonText: "Combinar (merge)",
-      denyButtonText: "Reemplazar todo",
-      cancelButtonText: "Cancelar",
-    });
-    if (confirm.isDismissed) return;
-    const mode = confirm.isConfirmed ? "merge" : "replace";
-    try {
-      const stats = applyBackup(parsed, mode);
-      Swal.fire({
-        icon: "success",
-        title: "Datos importados",
-        html: Object.entries(stats)
-          .map(([k, n]) => `• <b>${k}</b>: ${n} registros`)
-          .join("<br/>"),
-      });
-      setTick((n) => n + 1);
-    } catch (err) {
-      Swal.fire({ icon: "error", title: "No se pudo importar", text: err?.message || String(err) });
-    }
-  };
+  const [ventas, setVentas] = useState([]);
+  const [clientes, setClientes] = useState([]);
+  const [productos, setProductos] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    const bump = () => setTick((n) => n + 1);
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      try {
+        const [v, c, p] = await Promise.all([
+          api.get("/ventas"),
+          api.get("/clientes"),
+          api.get("/productos"),
+        ]);
+        if (cancelled) return;
+        setVentas((Array.isArray(v) ? v : []).map(normalizeVenta));
+        setClientes(Array.isArray(c) ? c : []);
+        setProductos(Array.isArray(p) ? p : []);
+      } catch (err) {
+        if (!cancelled) {
+          Swal.fire({
+            icon: "error",
+            title: "No se pudo cargar el dashboard",
+            text: extractValidationMessage(err),
+          });
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshTick]);
+
+  // Refresca al volver la pestaña al foco — para que el dashboard refleje cambios
+  // hechos en otras pantallas (vender baja stock, abonar reduce cartera, etc).
+  useEffect(() => {
+    const bump = () => setRefreshTick((n) => n + 1);
     window.addEventListener("focus", bump);
     return () => window.removeEventListener("focus", bump);
   }, []);
 
   const data = useMemo(() => {
-    const ventasRaw = safeParse(VENTAS_KEY).map(normalizeVenta);
-    const clientes = safeParse(CLIENTES_KEY);
-    const productos = safeParse(PRODUCTS_KEY);
-
-    const cartera = ventasRaw.reduce((s, v) => s + getSaldo(v), 0);
-    const ventasConSaldo = ventasRaw.filter((v) => getSaldo(v) > 0).length;
+    const cartera = ventas.reduce((s, v) => s + getSaldo(v), 0);
+    const ventasConSaldo = ventas.filter((v) => getSaldo(v) > 0).length;
     const { bajos: stockBajo, agotados } = contarAlertasStock(productos);
     const unidadesTotales = productos.reduce(
       (s, r) => s + (Number(r.cantidad) || 0),
@@ -216,7 +179,7 @@ function DashboardContent() {
     );
 
     const deudasPorCliente = {};
-    for (const v of ventasRaw) {
+    for (const v of ventas) {
       const saldo = getSaldo(v);
       if (saldo <= 0) continue;
       const id = String(v.cliente_id ?? "");
@@ -237,7 +200,7 @@ function DashboardContent() {
       .sort((a, b) => b.saldo - a.saldo)
       .slice(0, 5);
 
-    const evolucion = buildMonthlySeries(ventasRaw);
+    const evolucion = buildMonthlySeries(ventas);
 
     return {
       cartera,
@@ -250,7 +213,7 @@ function DashboardContent() {
       topDeudores,
       evolucion,
     };
-  }, [tick]);
+  }, [ventas, clientes, productos]);
 
   const tickMoney = (v) => {
     if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
@@ -259,6 +222,7 @@ function DashboardContent() {
   };
 
   const isEmpty =
+    !loading &&
     data.cartera === 0 &&
     data.totalClientes === 0 &&
     data.totalProductos === 0;
@@ -281,6 +245,11 @@ function DashboardContent() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1.5} flexWrap="wrap">
+          <MuiTooltip title="Refrescar datos">
+            <IconButton onClick={() => setRefreshTick((n) => n + 1)} disabled={loading}>
+              <RefreshIcon />
+            </IconButton>
+          </MuiTooltip>
           <Button
             variant="contained"
             color="primary"
@@ -299,7 +268,7 @@ function DashboardContent() {
           <Button
             variant="outlined"
             startIcon={<Inventory2Icon />}
-            onClick={() => navigate("/inventario?tab=0")}
+            onClick={() => navigate("/inventario")}
           >
             Producto
           </Button>
@@ -324,6 +293,7 @@ function DashboardContent() {
           icon={<PaymentsIcon />}
           color="#005b9a"
           hint={`${data.ventasConSaldo} ventas con saldo`}
+          loading={loading}
         />
         <KpiCard
           title="Clientes registrados"
@@ -331,6 +301,7 @@ function DashboardContent() {
           icon={<GroupsIcon />}
           color="#198754"
           hint="Cartera digitalizada"
+          loading={loading}
         />
         <KpiCard
           title="Productos en catálogo"
@@ -338,6 +309,7 @@ function DashboardContent() {
           icon={<Inventory2Icon />}
           color="#ff8206"
           hint={`${data.unidadesTotales.toLocaleString("es-CO")} unidades en stock`}
+          loading={loading}
         />
         <KpiCard
           title="Alertas de stock"
@@ -345,6 +317,7 @@ function DashboardContent() {
           icon={<WarningAmberIcon />}
           color="#dc3545"
           hint={`${data.agotados} agotados · ${data.stockBajo} bajo mínimo`}
+          loading={loading}
         />
       </Box>
 
@@ -362,7 +335,9 @@ function DashboardContent() {
               Abonos recaudados — últimos 6 meses
             </Typography>
           </Stack>
-          {data.evolucion.length === 0 ? (
+          {loading ? (
+            <Skeleton variant="rounded" height={280} />
+          ) : data.evolucion.length === 0 ? (
             <Box sx={{ py: 6, textAlign: "center" }}>
               <Typography color="text.secondary" variant="body2">
                 Aún no hay abonos registrados. Los recaudos aparecerán aquí.
@@ -393,7 +368,13 @@ function DashboardContent() {
           <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
             Clientes con mayor saldo pendiente
           </Typography>
-          {data.topDeudores.length === 0 ? (
+          {loading ? (
+            <Stack spacing={1.5}>
+              {Array.from({ length: 3 }).map((_, i) => (
+                <Skeleton key={i} variant="rounded" height={56} />
+              ))}
+            </Stack>
+          ) : data.topDeudores.length === 0 ? (
             <Box sx={{ py: 4, textAlign: "center" }}>
               <Typography color="text.secondary" variant="body2">
                 Sin deuda pendiente 🎉
@@ -475,52 +456,12 @@ function DashboardContent() {
             <Button variant="contained" onClick={() => navigate("/clientes")}>
               Registrar cliente
             </Button>
-            <Button variant="outlined" onClick={() => navigate("/inventario?tab=0")}>
+            <Button variant="outlined" onClick={() => navigate("/inventario")}>
               Crear producto
             </Button>
           </Stack>
         </Paper>
       )}
-
-      <Paper
-        sx={{
-          mt: 4,
-          p: 2.5,
-          borderRadius: 3,
-          border: "1px solid",
-          borderColor: "divider",
-          display: "flex",
-          flexDirection: { xs: "column", sm: "row" },
-          alignItems: { xs: "flex-start", sm: "center" },
-          justifyContent: "space-between",
-          gap: 2,
-        }}
-      >
-        <Box>
-          <Typography variant="subtitle1" fontWeight={700}>
-            Respaldo de datos
-          </Typography>
-          <Typography variant="caption" color="text.secondary">
-            La app guarda todo en este navegador. Exporta un respaldo y guárdalo si cambias de
-            dispositivo o limpias el caché.
-          </Typography>
-        </Box>
-        <Stack direction="row" spacing={1.5}>
-          <Button variant="outlined" startIcon={<FileDownloadIcon />} onClick={handleExport}>
-            Exportar JSON
-          </Button>
-          <Button variant="outlined" startIcon={<FileUploadIcon />} onClick={handlePickImport}>
-            Importar JSON
-          </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onChange={handleImportFile}
-          />
-        </Stack>
-      </Paper>
 
       <Stack
         direction="row"
@@ -531,7 +472,12 @@ function DashboardContent() {
       >
         <Chip size="small" variant="outlined" label={`${data.totalProductos} productos en catálogo`} />
         <Chip size="small" variant="outlined" label={`${data.unidadesTotales.toLocaleString("es-CO")} uds. totales`} />
-        <Chip size="small" variant="outlined" label="Datos locales (localStorage)" />
+        <Chip
+          size="small"
+          variant="outlined"
+          color="primary"
+          label={`Sincronizado con la API · ${new Date().toLocaleTimeString("es-CO")}`}
+        />
       </Stack>
     </Box>
   );
