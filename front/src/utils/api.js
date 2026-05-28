@@ -98,8 +98,14 @@ async function request(path, opts = {}) {
     err.status = res.status;
     err.data = data;
     if (res.status === 401) {
-      // Token inválido/expirado: limpiamos. Cada pantalla decide si redirige.
+      // Token inválido/expirado: limpiamos y notificamos al router.
+      // App.jsx tiene un listener que redirige a "/" y muestra un toast.
       clearAuth();
+      try {
+        window.dispatchEvent(new CustomEvent("auth:expired"));
+      } catch {
+        // entorno sin window (SSR/tests): ignorar
+      }
     }
     throw err;
   }

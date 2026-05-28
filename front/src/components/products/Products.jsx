@@ -21,6 +21,7 @@ import {
 } from "@mui/material";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import EditIcon from "@mui/icons-material/Edit";
+import DeleteIcon from "@mui/icons-material/Delete";
 import FirstPageIcon from "@mui/icons-material/FirstPage";
 import LastPageIcon from "@mui/icons-material/LastPage";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
@@ -186,6 +187,42 @@ export const ProductsGestion = () => {
     }
   };
 
+  const handleDeleteProduct = async (producto) => {
+    const ok = await Swal.fire({
+      icon: "warning",
+      title: "¿Eliminar producto?",
+      html: `Se eliminará <b>${producto.nombre}</b> del catálogo. ` +
+        `Las ventas anteriores que lo incluían se conservan, pero el producto ` +
+        `dejará de aparecer en su detalle. Esta acción no se puede deshacer.`,
+      showCancelButton: true,
+      confirmButtonText: "Sí, eliminar",
+      cancelButtonText: "Cancelar",
+      confirmButtonColor: "#d33",
+    });
+    if (!ok.isConfirmed) return;
+    setSaving(true);
+    try {
+      await api.del(`/productos/${producto.id}`);
+      setProductos((prev) => prev.filter((p) => p.id !== producto.id));
+      Swal.fire({
+        icon: "success",
+        title: "Producto eliminado",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo eliminar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleEditProduct = async () => {
     if (
       !formProduct.nombre ||
@@ -308,6 +345,17 @@ export const ProductsGestion = () => {
                           >
                             <EditIcon />
                           </IconButton>
+                          <Tooltip title="Eliminar producto">
+                            <span>
+                              <IconButton
+                                color="error"
+                                onClick={() => handleDeleteProduct(producto)}
+                                disabled={saving}
+                              >
+                                <DeleteIcon />
+                              </IconButton>
+                            </span>
+                          </Tooltip>
                         </TableCell>
                       </TableRow>
                     );

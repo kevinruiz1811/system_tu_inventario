@@ -21,11 +21,13 @@ import {
 } from "@mui/material";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import EditIcon from "@mui/icons-material/Edit";
+import DeleteIcon from "@mui/icons-material/Delete";
 import FirstPageIcon from "@mui/icons-material/FirstPage";
 import LastPageIcon from "@mui/icons-material/LastPage";
+import { Tooltip } from "@mui/material";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
-import { api, extractValidationMessage } from "../../utils/api";
+import { api, extractValidationMessage, getStoredUser } from "../../utils/api";
 
 const defaultUser = {
   id: null,
@@ -189,10 +191,79 @@ const UsersGestion = () => {
       const created = await api.post("/usuarios", buildPayload(true));
       setUsers((prev) => [presentFromServer(created), ...prev]);
       handleClose();
+      if (created.generated_password) {
+        // El admin no escribió password → el back generó una. Hay que mostrarla
+        // porque NO se puede recuperar después (está hasheada en la DB).
+        await Swal.fire({
+          icon: "info",
+          title: "Contraseña generada",
+          html:
+            `Comparte esta contraseña con <b>${created.nombre || created.usuario_login}</b>:` +
+            `<div style="font-family:monospace;font-size:1.4rem;font-weight:700;` +
+            `background:#f6f8fa;padding:12px;border-radius:8px;margin-top:12px;` +
+            `letter-spacing:0.05em;">${created.generated_password}</div>` +
+            `<div style="font-size:0.85rem;color:#5b6675;margin-top:8px;">` +
+            `Esta contraseña no se mostrará de nuevo.</div>`,
+          confirmButtonText: "Entendido",
+        });
+      } else {
+        Swal.fire({
+          icon: "success",
+          title: "Usuario creado",
+          toast: true,
+          position: "top-end",
+          timer: 2200,
+          showConfirmButton: false,
+        });
+      }
     } catch (err) {
       Swal.fire({
         icon: "error",
         title: "No se pudo crear",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteUser = async (user) => {
+    const currentUser = getStoredUser();
+    if (currentUser && Number(currentUser.id) === Number(user.id)) {
+      Swal.fire({
+        icon: "warning",
+        title: "No puedes eliminarte a ti mismo",
+        text: "Pídele a otro administrador que lo haga si necesitas borrar esta cuenta.",
+      });
+      return;
+    }
+    const ok = await Swal.fire({
+      icon: "warning",
+      title: "¿Eliminar usuario?",
+      html: `Se eliminará <b>${user.nombre || user.usuario_login}</b> del sistema. ` +
+        `El usuario no podrá volver a iniciar sesión. Esta acción no se puede deshacer.`,
+      showCancelButton: true,
+      confirmButtonText: "Sí, eliminar",
+      cancelButtonText: "Cancelar",
+      confirmButtonColor: "#d33",
+    });
+    if (!ok.isConfirmed) return;
+    setSaving(true);
+    try {
+      await api.del(`/usuarios/${user.id}`);
+      setUsers((prev) => prev.filter((u) => u.id !== user.id));
+      Swal.fire({
+        icon: "success",
+        title: "Usuario eliminado",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo eliminar",
         text: extractValidationMessage(err),
       });
     } finally {
@@ -291,6 +362,17 @@ const UsersGestion = () => {
                         >
                           <EditIcon />
                         </IconButton>
+                        <Tooltip title="Eliminar usuario">
+                          <span>
+                            <IconButton
+                              color="error"
+                              onClick={() => handleDeleteUser(item)}
+                              disabled={saving}
+                            >
+                              <DeleteIcon />
+                            </IconButton>
+                          </span>
+                        </Tooltip>
                       </TableCell>
                     </TableRow>
                   ))}

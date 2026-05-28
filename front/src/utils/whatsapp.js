@@ -10,7 +10,14 @@ export function buildWaPhone(raw) {
   return digits;
 }
 
-/** Construye el mensaje de cobro para WhatsApp. */
+/**
+ * Construye el mensaje de cobro para WhatsApp.
+ *
+ * Decisión de diseño: no usamos emojis (👋💰🧾🙌). Aunque están bien codificados
+ * en el código fuente, en WhatsApp Web/Desktop con fuente de sistema vieja se ven
+ * como cajas vacías □. El formato Markdown nativo de WhatsApp (*bold*, _italic_)
+ * + caracteres ASCII y signos Latin-1 da un mensaje claro y compatible al 100%.
+ */
 export function buildResumenDeudaMessage(cliente, ventas) {
   const deuda = ventas.reduce((s, v) => s + getSaldo(v), 0);
   const pendientes = ventas.filter((v) => getSaldo(v) > 0);
@@ -20,13 +27,16 @@ export function buildResumenDeudaMessage(cliente, ventas) {
     year: "numeric",
   });
 
+  const nombreCorto =
+    cliente.nombre?.split(" ")[0] || cliente.nombre || "";
+
   const lineas = [
-    `Hola ${cliente.nombre?.split(" ")[0] || cliente.nombre || ""} 👋`,
+    `Hola ${nombreCorto},`,
     "",
-    `Te escribimos de *SurtiHogar* con el resumen de tu cuenta al ${fecha}:`,
+    `Te escribimos de *SurtiHogar* con el resumen de tu cuenta al ${fecha}.`,
     "",
-    `💰 *Saldo pendiente:* ${formatMoney(deuda)}`,
-    `🧾 *Ventas pendientes:* ${pendientes.length}`,
+    `*Saldo pendiente:* ${formatMoney(deuda)}`,
+    `*Ventas pendientes:* ${pendientes.length}`,
     "",
   ];
 
@@ -37,12 +47,12 @@ export function buildResumenDeudaMessage(cliente, ventas) {
       .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
       .forEach((v) => {
         lineas.push(
-          `• ${v.fecha || "—"} · ${v.descripcion || "venta"} — ${formatMoney(getSaldo(v))}`,
+          `- ${v.fecha || "—"} · ${v.descripcion || "venta"} — ${formatMoney(getSaldo(v))}`,
         );
       });
     lineas.push("");
   }
-  lineas.push("Cualquier abono nos ayuda. ¡Gracias por tu compra! 🙌");
+  lineas.push("Cualquier abono nos ayuda. ¡Gracias por tu compra!");
 
   return lineas.join("\n");
 }

@@ -21,8 +21,10 @@ import {
 } from "@mui/material";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import EditIcon from "@mui/icons-material/Edit";
+import DeleteIcon from "@mui/icons-material/Delete";
 import FirstPageIcon from "@mui/icons-material/FirstPage";
 import LastPageIcon from "@mui/icons-material/LastPage";
+import { Tooltip } from "@mui/material";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
 import { useNavigate } from "react-router-dom";
@@ -146,6 +148,43 @@ const ClientesGestion = () => {
     }
   };
 
+  const handleDelete = async (cliente) => {
+    const ok = await Swal.fire({
+      icon: "warning",
+      title: "¿Eliminar cliente?",
+      html:
+        `Se eliminará <b>${cliente.nombre}</b> y <b>también todas sus ventas y abonos</b>. ` +
+        `El stock de los productos vendidos <b>NO se devuelve</b> al inventario.<br/><br/>` +
+        `Esta acción no se puede deshacer.`,
+      showCancelButton: true,
+      confirmButtonText: "Sí, eliminar todo",
+      cancelButtonText: "Cancelar",
+      confirmButtonColor: "#d33",
+    });
+    if (!ok.isConfirmed) return;
+    setSaving(true);
+    try {
+      await api.del(`/clientes/${cliente.id}`);
+      setItems((prev) => prev.filter((c) => c.id !== cliente.id));
+      Swal.fire({
+        icon: "success",
+        title: "Cliente eliminado",
+        toast: true,
+        position: "top-end",
+        timer: 2200,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo eliminar",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleEdit = async () => {
     if (!validate()) return;
     setSaving(true);
@@ -240,6 +279,17 @@ const ClientesGestion = () => {
                         >
                           <EditIcon />
                         </IconButton>
+                        <Tooltip title="Eliminar cliente (y sus ventas)">
+                          <span>
+                            <IconButton
+                              color="error"
+                              onClick={() => handleDelete(c)}
+                              disabled={saving}
+                            >
+                              <DeleteIcon />
+                            </IconButton>
+                          </span>
+                        </Tooltip>
                       </TableCell>
                     </TableRow>
                   ))}

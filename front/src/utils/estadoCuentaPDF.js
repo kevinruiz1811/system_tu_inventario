@@ -65,8 +65,8 @@ export function generarEstadoCuentaPDF(cliente, ventas) {
   doc.setFontSize(10);
   doc.setTextColor(...COLORS.muted);
   const datosLinea1 = [
-    cliente.documento ? `Doc.: ${cliente.documento}` : null,
-    cliente.telefono ? `Tel.: ${cliente.telefono}` : null,
+    cliente.documento ? `Documento: ${cliente.documento}` : null,
+    cliente.telefono ? `Teléfono: ${cliente.telefono}` : null,
   ]
     .filter(Boolean)
     .join("    ·    ");

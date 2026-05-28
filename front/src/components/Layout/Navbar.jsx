@@ -120,9 +120,6 @@ export default function Navbar({ onMenuClick, isSmallScreen }) {
             </Typography>
           </Box>
           <Divider />
-          <MenuItem onClick={() => navigate("/usuario/editar-perfil")}>
-            Editar perfil
-          </MenuItem>
           <MenuItem onClick={handleLogout} sx={{ color: "error.main" }}>
             Cerrar sesión
           </MenuItem>
