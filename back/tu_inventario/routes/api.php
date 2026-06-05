@@ -4,9 +4,14 @@ use App\Http\Controllers\AbonoController;
 use App\Http\Controllers\AdminUserController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ClienteController;
+use App\Http\Controllers\ConfiguracionController;
+use App\Http\Controllers\CupoController;
+use App\Http\Controllers\CuotasController;
+use App\Http\Controllers\FacturaController;
+use App\Http\Controllers\GananciaController;
 use App\Http\Controllers\HealthController;
+use App\Http\Controllers\InventarioController;
 use App\Http\Controllers\ProductoController;
-use App\Http\Controllers\StockItemController;
 use App\Http\Controllers\VentaController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -37,12 +42,15 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/productos/{id}', [ProductoController::class, 'update']);
     Route::delete('/productos/{id}', [ProductoController::class, 'destroy']);
 
-    // Existencias (Stock.jsx → stock_data)
-    Route::get('/stock', [StockItemController::class, 'index']);
-    Route::post('/stock', [StockItemController::class, 'store']);
-    Route::get('/stock/{id}', [StockItemController::class, 'show']);
-    Route::put('/stock/{id}', [StockItemController::class, 'update']);
-    Route::delete('/stock/{id}', [StockItemController::class, 'destroy']);
+    // Top deudores con ganancia (consumido por el Tablero de control).
+    // Debe ir ANTES de /clientes/{id} para que no se interprete "top-deudores" como un id.
+    Route::get('/clientes/top-deudores', [GananciaController::class, 'topDeudores']);
+
+    // Reporte de ganancia (sección Ganancia del módulo Reportes).
+    Route::get('/reportes/ganancia', [GananciaController::class, 'reporte']);
+
+    // Estadísticas del inventario (top vendidos, ABC, días sin venta).
+    Route::get('/reportes/inventario', [InventarioController::class, 'estadisticas']);
 
     // Clientes
     Route::get('/clientes', [ClienteController::class, 'index']);
@@ -61,6 +69,19 @@ Route::middleware('auth:sanctum')->group(function () {
     // Abonos (siempre en el contexto de una venta)
     Route::post('/ventas/{venta}/abonos', [AbonoController::class, 'store']);
     Route::delete('/ventas/{venta}/abonos/{abono}', [AbonoController::class, 'destroy']);
+
+    // Factura: idempotente. Útil para ventas legacy que no la tenían al crearse.
+    Route::post('/ventas/{venta}/factura/emitir', [FacturaController::class, 'emitir']);
+
+    // Configuración del sistema (tasa interés, % cupo, etc.)
+    Route::get('/configuracion', [ConfiguracionController::class, 'index']);
+    Route::put('/configuracion', [ConfiguracionController::class, 'update']);
+
+    // Calculadora de cupo preaprobado (no persiste; preview en vivo desde el front).
+    Route::post('/cupo/calcular', [CupoController::class, 'calcular']);
+
+    // Preview del plan de cuotas (no persiste; el front lo muestra mientras digita).
+    Route::post('/cuotas/preview', [CuotasController::class, 'preview']);
 
     // Administración de usuarios del sistema
     Route::get('/usuarios', [AdminUserController::class, 'index']);

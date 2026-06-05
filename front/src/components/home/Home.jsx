@@ -127,6 +127,8 @@ function DashboardContent() {
   const [ventas, setVentas] = useState([]);
   const [clientes, setClientes] = useState([]);
   const [productos, setProductos] = useState([]);
+  // Top deudores enriquecido con ganancia (calculado en el back para no duplicar lógica).
+  const [topDeudoresApi, setTopDeudoresApi] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -135,15 +137,17 @@ function DashboardContent() {
     setLoading(true);
     (async () => {
       try {
-        const [v, c, p] = await Promise.all([
+        const [v, c, p, td] = await Promise.all([
           api.get("/ventas"),
           api.get("/clientes"),
           api.get("/productos"),
+          api.get("/clientes/top-deudores?limit=5"),
         ]);
         if (cancelled) return;
         setVentas((Array.isArray(v) ? v : []).map(normalizeVenta));
         setClientes(Array.isArray(c) ? c : []);
         setProductos(Array.isArray(p) ? p : []);
+        setTopDeudoresApi(Array.isArray(td) ? td : []);
       } catch (err) {
         if (!cancelled) {
           Swal.fire({
@@ -371,10 +375,10 @@ function DashboardContent() {
           {loading ? (
             <Stack spacing={1.5}>
               {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} variant="rounded" height={56} />
+                <Skeleton key={i} variant="rounded" height={72} />
               ))}
             </Stack>
-          ) : data.topDeudores.length === 0 ? (
+          ) : topDeudoresApi.length === 0 ? (
             <Box sx={{ py: 4, textAlign: "center" }}>
               <Typography color="text.secondary" variant="body2">
                 Sin deuda pendiente 🎉
@@ -382,53 +386,70 @@ function DashboardContent() {
             </Box>
           ) : (
             <List disablePadding>
-              {data.topDeudores.map((d, idx) => {
-                const ratio = d.cupo > 0 ? Math.min(100, (d.saldo / d.cupo) * 100) : 0;
-                return (
-                  <React.Fragment key={d.id || idx}>
-                    {idx > 0 && <Divider component="li" />}
-                    <ListItem disableGutters sx={{ py: 1.25 }}>
-                      <ListItemAvatar>
-                        <Avatar sx={{ bgcolor: "primary.light", fontWeight: 700 }}>
-                          {d.nombre.charAt(0).toUpperCase()}
-                        </Avatar>
-                      </ListItemAvatar>
-                      <ListItemText
-                        disableTypography
-                        primary={
-                          <Stack direction="row" justifyContent="space-between" alignItems="center">
+              {topDeudoresApi.map((d, idx) => (
+                <React.Fragment key={d.cliente_id ?? idx}>
+                  {idx > 0 && <Divider component="li" />}
+                  <ListItem
+                    disableGutters
+                    sx={{ py: 1.25, cursor: "pointer" }}
+                    onClick={() => navigate(`/clientes/${d.cliente_id}`)}
+                  >
+                    <ListItemAvatar>
+                      <Avatar sx={{ bgcolor: "primary.light", fontWeight: 700 }}>
+                        {String(d.cliente_nombre || "?").charAt(0).toUpperCase()}
+                      </Avatar>
+                    </ListItemAvatar>
+                    <ListItemText
+                      disableTypography
+                      primary={
+                        <Stack direction="row" justifyContent="space-between" alignItems="center">
+                          <Box sx={{ minWidth: 0 }}>
                             <Typography variant="body2" fontWeight={600} noWrap>
-                              {d.nombre}
+                              {d.cliente_nombre}
                             </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              {d.ventas_pendientes}{" "}
+                              {d.ventas_pendientes === 1 ? "venta pendiente" : "ventas pendientes"}
+                            </Typography>
+                          </Box>
+                          <Box sx={{ textAlign: "right" }}>
                             <Typography variant="body2" fontWeight={700} color="warning.dark">
                               {formatMoney(d.saldo)}
                             </Typography>
-                          </Stack>
-                        }
-                        secondary={
-                          d.cupo > 0 ? (
-                            <Box>
-                              <LinearProgress
-                                variant="determinate"
-                                value={ratio}
-                                color={ratio >= 90 ? "error" : ratio >= 70 ? "warning" : "primary"}
-                                sx={{ mt: 0.5, height: 6, borderRadius: 3 }}
-                              />
-                              <Typography variant="caption" color="text.secondary">
-                                {ratio.toFixed(0)}% del cupo ({formatMoney(d.cupo)})
-                              </Typography>
-                            </Box>
-                          ) : (
                             <Typography variant="caption" color="text.secondary">
-                              Sin cupo definido
+                              saldo
                             </Typography>
-                          )
-                        }
-                      />
-                    </ListItem>
-                  </React.Fragment>
-                );
-              })}
+                          </Box>
+                        </Stack>
+                      }
+                      secondary={
+                        <Stack
+                          direction="row"
+                          spacing={1.5}
+                          sx={{ mt: 0.5, color: "text.secondary" }}
+                          flexWrap="wrap"
+                          useFlexGap
+                        >
+                          <Typography variant="caption">
+                            Ganancia esperada:{" "}
+                            <Box component="span" sx={{ color: "primary.dark", fontWeight: 700 }}>
+                              {formatMoney(d.ganancia_esperada)}
+                            </Box>
+                          </Typography>
+                          {d.ganancia_cobrada > 0 && (
+                            <Typography variant="caption">
+                              Ya cobrada:{" "}
+                              <Box component="span" sx={{ color: "success.dark", fontWeight: 700 }}>
+                                {formatMoney(d.ganancia_cobrada)}
+                              </Box>
+                            </Typography>
+                          )}
+                        </Stack>
+                      }
+                    />
+                  </ListItem>
+                </React.Fragment>
+              ))}
             </List>
           )}
         </Paper>

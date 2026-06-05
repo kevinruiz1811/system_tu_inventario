@@ -1,27 +1,55 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers;
 
+use App\Models\Cuota;
 use App\Models\Producto;
 use App\Models\Venta;
+use App\Services\ConfiguracionService;
+use App\Services\FacturaService;
+use App\Services\FinanciamientoService;
+use App\Services\MoraService;
+use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
-class VentaController extends Controller
+final class VentaController extends Controller
 {
-    public function index()
+    public function __construct(
+        private readonly FinanciamientoService $financiamiento,
+        private readonly ConfiguracionService $configuracion,
+        private readonly FacturaService $facturaService,
+        private readonly MoraService $mora,
+    ) {}
+
+    public function index(): JsonResponse
     {
-        return Venta::query()->orderByDesc('id')->get();
+        return response()->json(Venta::query()->orderByDesc('id')->get());
     }
 
-    public function store(Request $request)
+    /**
+     * Crea una venta con su plan de cuotas. Atomicidad garantizada por DB::transaction:
+     *   1. Validar stock disponible
+     *   2. Crear venta (sin interés aún)
+     *   3. Crear items + decrementar stock
+     *   4. Calcular plan via FinanciamientoService
+     *   5. Crear cuotas + actualizar venta.monto_interes_total
+     *   6. Si hay abono_inicial: crearlo y aplicarlo FIFO
+     */
+    public function store(Request $request): JsonResponse
     {
+        $numeroCuotasMax = $this->configuracion->getInt('cupo_numero_cuotas_max', 12);
+
         $data = $request->validate([
             'cliente_id' => 'required|integer|exists:clientes,id',
             'descripcion' => 'nullable|string',
             'valor_total' => 'nullable|numeric|min:0',
             'fecha' => 'required|date',
             'abono_inicial' => 'nullable|numeric|min:0',
+            'numero_cuotas' => "nullable|integer|min:1|max:{$numeroCuotasMax}",
             'items' => 'nullable|array',
             'items.*.producto_id' => 'nullable|integer|exists:productos,id',
             'items.*.nombre' => 'required_with:items|string|max:255',
@@ -29,11 +57,20 @@ class VentaController extends Controller
             'items.*.precio_unitario' => 'required_with:items|numeric|min:0',
         ]);
 
+        // Regla de negocio: un cliente con cuotas vencidas no puede recibir
+        // nuevas ventas a crédito hasta ponerse al día.
+        if ($this->mora->clienteEnMora((int) $data['cliente_id'])) {
+            return $this->error422(
+                'El cliente tiene cuotas en mora. Debe ponerse al día antes de registrar una nueva venta.',
+                ['cliente_id'],
+            );
+        }
+
         $items = $data['items'] ?? [];
         $tieneItems = !empty($items);
+        $numeroCuotas = (int) ($data['numero_cuotas'] ?? $numeroCuotasMax);
 
-        // Si hay items, el total se calcula desde ellos (no se confía en el front).
-        $valorTotal = $tieneItems
+        $capital = $tieneItems
             ? array_reduce(
                 $items,
                 fn ($s, $it) => $s + (int) $it['cantidad'] * (float) $it['precio_unitario'],
@@ -41,95 +78,99 @@ class VentaController extends Controller
             )
             : (float) ($data['valor_total'] ?? 0);
 
-        if ($valorTotal <= 0) {
-            return response()->json([
-                'message' => 'El valor total debe ser mayor que cero.',
-                'errors' => ['valor_total' => ['El valor total debe ser mayor que cero.']],
-            ], 422);
+        if ($capital <= 0) {
+            return $this->error422('El valor total debe ser mayor que cero.', ['valor_total']);
         }
+
+        // Snapshot de la tasa para esta venta. Si cambia la config después,
+        // esta venta conserva la tasa con la que se firmó.
+        $tasaSnapshot = $this->financiamiento->tasaConfigurada();
+
+        // Validamos abono inicial contra el TOTAL A PAGAR (capital + interés),
+        // no solo el capital, porque ya conocemos toda la deuda final.
+        $interesEstimado = round($capital * $tasaSnapshot * $numeroCuotas, 2);
+        $totalAPagar = round($capital + $interesEstimado, 2);
 
         $abonoInicial = (float) ($data['abono_inicial'] ?? 0);
-        if ($abonoInicial > $valorTotal) {
-            return response()->json([
-                'message' => 'El abono inicial no puede ser mayor que el valor total.',
-                'errors' => ['abono_inicial' => ['El abono inicial no puede ser mayor que el valor total.']],
-            ], 422);
+        if ($abonoInicial > $totalAPagar) {
+            return $this->error422(
+                "El abono inicial ({$abonoInicial}) excede el total a pagar ({$totalAPagar}).",
+                ['abono_inicial'],
+            );
         }
 
-        // Validar stock disponible ANTES de crear nada.
+        // Validar stock disponible ANTES de cualquier escritura.
         if ($tieneItems) {
-            $faltantes = [];
-            // Sumar cantidades por producto por si el mismo producto aparece dos veces.
-            $necesidades = [];
-            foreach ($items as $it) {
-                if (!empty($it['producto_id'])) {
-                    $pid = (int) $it['producto_id'];
-                    $necesidades[$pid] = ($necesidades[$pid] ?? 0) + (int) $it['cantidad'];
-                }
-            }
-            foreach ($necesidades as $pid => $necesita) {
-                $p = Producto::find($pid);
-                if (!$p) {
-                    $faltantes[] = "Producto #{$pid} no existe.";
-                    continue;
-                }
-                if ((int) $p->cantidad < $necesita) {
-                    $faltantes[] = "Stock insuficiente para «{$p->nombre}»: hay {$p->cantidad}, se requieren {$necesita}.";
-                }
-            }
-            if (!empty($faltantes)) {
+            $faltas = $this->verificarStock($items);
+            if (!empty($faltas)) {
                 return response()->json([
-                    'message' => $faltantes[0],
-                    'errors' => ['items' => $faltantes],
+                    'message' => $faltas[0],
+                    'errors' => ['items' => $faltas],
                 ], 422);
             }
         }
 
-        // Descripción derivada de los items si no viene explícita.
-        $descripcion = $data['descripcion'] ?? null;
-        if (empty($descripcion) && $tieneItems) {
-            $descripcion = collect($items)->map(function ($it) {
-                $cant = (int) $it['cantidad'];
-                $nombre = $it['nombre'] ?? 'ítem';
-                return $cant > 1 ? "{$cant}× {$nombre}" : $nombre;
-            })->implode(', ');
-        }
-        if (empty($descripcion)) {
-            $descripcion = '(sin descripción)';
-        }
+        $descripcion = $this->derivarDescripcion($data['descripcion'] ?? null, $items);
+        $userId = $request->user()?->id;
+        $fechaInicio = Carbon::parse($data['fecha']);
 
-        $venta = DB::transaction(function () use ($data, $items, $tieneItems, $valorTotal, $abonoInicial, $descripcion) {
+        $venta = DB::transaction(function () use (
+            $data, $items, $tieneItems, $capital, $abonoInicial,
+            $descripcion, $userId, $numeroCuotas, $tasaSnapshot, $fechaInicio,
+        ): Venta {
             $venta = Venta::create([
                 'cliente_id' => $data['cliente_id'],
+                'user_id' => $userId,
                 'descripcion' => $descripcion,
-                'valor_total' => $valorTotal,
+                'valor_total' => $capital,
                 'fecha' => $data['fecha'],
+                'numero_cuotas' => $numeroCuotas,
+                'tasa_interes_mensual' => $tasaSnapshot,
+                'monto_interes_total' => 0, // se llena después de crear cuotas
             ]);
 
             if ($tieneItems) {
-                foreach ($items as $it) {
-                    $cantidad = (int) $it['cantidad'];
-                    $precio = (float) $it['precio_unitario'];
-                    $venta->items()->create([
-                        'producto_id' => $it['producto_id'] ?? null,
-                        'nombre' => $it['nombre'],
-                        'cantidad' => $cantidad,
-                        'precio_unitario' => $precio,
-                        'subtotal' => $cantidad * $precio,
-                    ]);
-                    // Descontar stock para items con producto vinculado.
-                    if (!empty($it['producto_id'])) {
-                        Producto::where('id', $it['producto_id'])->decrement('cantidad', $cantidad);
-                    }
-                }
+                $this->crearItemsYDescontarStock($venta, $items);
             }
 
+            // Generar plan + crear cuotas
+            $plan = $this->financiamiento->calcularPlan(
+                capital: $capital,
+                tasaMensual: $tasaSnapshot,
+                numeroCuotas: $numeroCuotas,
+                fechaInicio: $fechaInicio,
+            );
+
+            $interesAcumulado = 0.0;
+            foreach ($plan as $planCuota) {
+                Cuota::create([
+                    'venta_id' => $venta->id,
+                    'numero' => $planCuota->numero,
+                    'fecha_vencimiento' => $planCuota->fechaVencimiento,
+                    'monto_capital' => $planCuota->montoCapital,
+                    'monto_interes' => $planCuota->montoInteres,
+                    'monto_total' => $planCuota->montoTotal,
+                ]);
+                $interesAcumulado += $planCuota->montoInteres;
+            }
+
+            $venta->monto_interes_total = round($interesAcumulado, 2);
+            $venta->save();
+
+            // Abono inicial: persistir + aplicar FIFO
             if ($abonoInicial > 0) {
-                $venta->abonos()->create([
+                $venta->refresh(); // hace que las cuotas recién creadas estén disponibles
+                $abono = $venta->abonos()->create([
+                    'user_id' => $userId,
                     'fecha' => $data['fecha'],
                     'monto' => $abonoInicial,
                 ]);
+                $this->financiamiento->aplicarAbono($venta, $abono);
             }
+
+            // Emitir factura con consecutivo atómico. Dentro de la misma transacción
+            // para que la venta nunca quede creada sin factura asociada.
+            $this->facturaService->emitirParaVenta($venta);
 
             return $venta->fresh();
         });
@@ -137,59 +178,145 @@ class VentaController extends Controller
         return response()->json($venta, 201);
     }
 
-    public function show($id)
+    public function show(int $id): JsonResponse
     {
-        return Venta::findOrFail($id);
+        return response()->json(Venta::findOrFail($id));
     }
 
-    public function update(Request $request, $id)
+    public function update(Request $request, int $id): JsonResponse
     {
-        $venta = Venta::with('items')->findOrFail($id);
-        $hasItems = $venta->items->count() > 0;
+        $venta = Venta::with(['items', 'cuotas', 'abonos'])->findOrFail($id);
+        $tieneItems = $venta->items->isNotEmpty();
+        $tieneCuotas = $venta->cuotas->isNotEmpty();
 
         $rules = [
             'cliente_id' => 'required|integer|exists:clientes,id',
             'descripcion' => 'nullable|string',
             'fecha' => 'required|date',
         ];
-        if (!$hasItems) {
-            // Solo se puede modificar valor_total si la venta no tiene items
-            // (las que sí tienen items derivan el total de ellos).
+        if (!$tieneItems && !$tieneCuotas) {
+            // Solo se permite cambiar valor_total en ventas legacy sin items ni cuotas.
             $rules['valor_total'] = 'required|numeric|min:0.01';
         }
         $data = $request->validate($rules);
 
-        if ($hasItems) {
+        if ($tieneItems || $tieneCuotas) {
             unset($data['valor_total']);
         } else {
             $pagado = (float) $venta->abonos()->sum('monto');
-            if ((float) $data['valor_total'] + 1e-9 < $pagado) {
-                return response()->json([
-                    'message' => "El valor total no puede ser menor que lo ya abonado ({$pagado}).",
-                    'errors' => ['valor_total' => ['Existen abonos por un valor mayor al nuevo total.']],
-                ], 422);
+            if ((float) $data['valor_total'] + 0.001 < $pagado) {
+                return $this->error422(
+                    "El valor total no puede ser menor que lo ya abonado ({$pagado}).",
+                    ['valor_total'],
+                );
             }
         }
 
         $venta->update($data);
-
-        return $venta->fresh();
+        return response()->json($venta->fresh());
     }
 
-    public function destroy($id)
+    /**
+     * Borrar una venta: devuelve el stock de cada item antes de eliminar.
+     * CASCADE limpia cuotas, abonos, aplicaciones e items en orden.
+     */
+    public function destroy(int $id): JsonResponse
     {
         $venta = Venta::with('items')->findOrFail($id);
 
-        DB::transaction(function () use ($venta) {
-            // Devolver el stock antes de borrar (CASCADE elimina items y abonos).
-            foreach ($venta->items as $it) {
-                if ($it->producto_id) {
-                    Producto::where('id', $it->producto_id)->increment('cantidad', $it->cantidad);
+        DB::transaction(function () use ($venta): void {
+            foreach ($venta->items as $item) {
+                if ($item->producto_id) {
+                    Producto::where('id', $item->producto_id)->increment('cantidad', $item->cantidad);
                 }
             }
             $venta->delete();
         });
 
         return response()->json(['ok' => true]);
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // Helpers privados
+    // ────────────────────────────────────────────────────────────────────
+
+    /**
+     * @param  array<int, array{producto_id?: int|null, nombre: string, cantidad: int, precio_unitario: float}>  $items
+     * @return list<string>  Mensajes de error; vacío si todo bien.
+     */
+    private function verificarStock(array $items): array
+    {
+        $necesidades = [];
+        foreach ($items as $it) {
+            if (!empty($it['producto_id'])) {
+                $pid = (int) $it['producto_id'];
+                $necesidades[$pid] = ($necesidades[$pid] ?? 0) + (int) $it['cantidad'];
+            }
+        }
+
+        $faltas = [];
+        foreach ($necesidades as $pid => $necesita) {
+            $p = Producto::find($pid);
+            if (!$p) {
+                $faltas[] = "Producto #{$pid} no existe.";
+                continue;
+            }
+            if ((int) $p->cantidad < $necesita) {
+                $faltas[] = "Stock insuficiente para «{$p->nombre}»: hay {$p->cantidad}, se requieren {$necesita}.";
+            }
+        }
+        return $faltas;
+    }
+
+    /**
+     * @param  array<int, array{producto_id?: int|null, nombre: string, cantidad: int, precio_unitario: float}>  $items
+     */
+    private function crearItemsYDescontarStock(Venta $venta, array $items): void
+    {
+        foreach ($items as $it) {
+            $cantidad = (int) $it['cantidad'];
+            $precio = (float) $it['precio_unitario'];
+            $venta->items()->create([
+                'producto_id' => $it['producto_id'] ?? null,
+                'nombre' => $it['nombre'],
+                'cantidad' => $cantidad,
+                'precio_unitario' => $precio,
+                'subtotal' => round($cantidad * $precio, 2),
+            ]);
+            if (!empty($it['producto_id'])) {
+                Producto::where('id', $it['producto_id'])->decrement('cantidad', $cantidad);
+            }
+        }
+    }
+
+    /**
+     * @param  array<int, array{nombre: string, cantidad: int}>  $items
+     */
+    private function derivarDescripcion(?string $explicita, array $items): string
+    {
+        if (!empty($explicita)) {
+            return $explicita;
+        }
+        if (!empty($items)) {
+            return collect($items)
+                ->map(function (array $it): string {
+                    $cant = (int) $it['cantidad'];
+                    $nombre = $it['nombre'] ?? 'ítem';
+                    return $cant > 1 ? "{$cant}× {$nombre}" : $nombre;
+                })
+                ->implode(', ');
+        }
+        return '(sin descripción)';
+    }
+
+    /**
+     * @param  list<string>  $campos  Campos a los que se asocia el error en la respuesta.
+     */
+    private function error422(string $mensaje, array $campos): JsonResponse
+    {
+        return response()->json([
+            'message' => $mensaje,
+            'errors' => array_fill_keys($campos, [$mensaje]),
+        ], 422);
     }
 }

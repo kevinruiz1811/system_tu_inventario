@@ -5,9 +5,21 @@ export function sumAbonos(abonos) {
   return abonos.reduce((s, a) => s + (Number(a.monto) || 0), 0);
 }
 
+/**
+ * Devuelve el saldo pendiente de una venta.
+ *
+ * Si `venta.saldo` viene del back (Fase 3+, calculado por el accessor que
+ * conoce cuotas e intereses), lo usamos como fuente de verdad. Si no, caemos
+ * al modelo antiguo: `monto_a_pagar - sum(abonos)` (que para ventas legacy
+ * equivale a `valor_total - sum(abonos)` porque monto_interes_total = 0).
+ */
 export function getSaldo(venta) {
-  const total = Number(venta.valor_total) || 0;
-  return Math.max(0, total - sumAbonos(venta.abonos));
+  if (venta?.saldo != null && venta.saldo !== "") {
+    const n = Number(venta.saldo);
+    if (Number.isFinite(n)) return Math.max(0, n);
+  }
+  const total = Number(venta?.monto_a_pagar ?? venta?.valor_total) || 0;
+  return Math.max(0, total - sumAbonos(venta?.abonos));
 }
 
 /** Total derivado de los items (si existen) o el valor_total explícito. */
@@ -55,6 +67,7 @@ export function normalizeVenta(v) {
         id: a.id ?? `${v.id}-ab${idx}`,
         fecha: a.fecha || "",
         monto: Number(a.monto) || 0,
+        registrado_por: a.registrado_por ?? null,
       }))
     : (() => {
         const monto = Number(v.abono) || 0;
@@ -74,6 +87,23 @@ export function normalizeVenta(v) {
   const descripcion =
     items.length > 0 ? describirItems(items) : v.descripcion ?? "";
 
+  // Datos de Fase 3 (cuotas / financiamiento). Se conservan tal cual los devuelve
+  // el back; null/0 cuando es una venta legacy sin plan de cuotas.
+  const cuotas = Array.isArray(v.cuotas) ? v.cuotas : [];
+  const montoInteresTotal = Number(v.monto_interes_total) || 0;
+  // Si el back devuelve monto_a_pagar (con cuotas), lo usamos; si no, fallback al
+  // capital calculado de items (ventas legacy donde no hay interés).
+  const montoAPagar =
+    v.monto_a_pagar != null && v.monto_a_pagar !== ""
+      ? Number(v.monto_a_pagar)
+      : totalCalculado;
+  // saldo según el back si está disponible (cuotas), si no recalculamos a partir de abonos.
+  const saldoDelBack = v.saldo != null && v.saldo !== "" ? Number(v.saldo) : null;
+  const saldoCalculado =
+    saldoDelBack != null
+      ? saldoDelBack
+      : Math.max(0, montoAPagar - sumAbonos(abonosArr));
+
   return {
     id: v.id,
     cliente_id: v.cliente_id != null && v.cliente_id !== "" ? v.cliente_id : null,
@@ -83,7 +113,23 @@ export function normalizeVenta(v) {
     valor_total: totalCalculado,
     fecha: v.fecha ?? "",
     abonos: abonosArr,
-    saldo: Math.max(0, totalCalculado - sumAbonos(abonosArr)),
+    saldo: saldoCalculado,
+    registrado_por: v.registrado_por ?? null,
+    // Fase 3
+    cuotas,
+    numero_cuotas: v.numero_cuotas ?? null,
+    tasa_interes_mensual:
+      v.tasa_interes_mensual != null ? Number(v.tasa_interes_mensual) : null,
+    monto_interes_total: montoInteresTotal,
+    monto_a_pagar: montoAPagar,
+    tiene_mora: Boolean(v.tiene_mora),
+    // Mora (calculada en vivo por el back).
+    interes_mora: Number(v.interes_mora) || 0,
+    dias_mora: Number(v.dias_mora) || 0,
+    // Fase 5 (factura): si el back no incluye número, lo dejamos null para que
+    // descargarFacturaVenta() detecte y llame al endpoint emitir.
+    numero_factura: v.numero_factura ?? null,
+    factura: v.factura ?? null,
   };
 }
 

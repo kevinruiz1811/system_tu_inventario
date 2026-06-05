@@ -29,6 +29,8 @@ import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
 import { useNavigate } from "react-router-dom";
 import { api, extractValidationMessage } from "../../utils/api";
+import ClienteFormFields, { RELACIONES } from "./ClienteFormFields";
+import { useCupoPreview } from "./useCupoPreview";
 
 const defaultCliente = {
   id: null,
@@ -37,6 +39,10 @@ const defaultCliente = {
   telefono: "",
   direccion: "",
   cupo_credito: "",
+  ingreso_base: "",
+  referencia_nombre: "",
+  referencia_telefono: "",
+  referencia_relacion: "",
 };
 
 const ClientesGestion = () => {
@@ -46,12 +52,25 @@ const ClientesGestion = () => {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(5);
-  const [open, setOpen] = useState(false);
+  const [openRegistrar, setOpenRegistrar] = useState(false);
   const [openEditar, setOpenEditar] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [form, setForm] = useState(defaultCliente);
+  // Controla auto-rellenado del cupo cuando llega un nuevo preview.
+  // Se vuelve true en cuanto el usuario tipea en el campo cupo_credito
+  // (o cuando abrimos el modal de edición y ya hay un cupo guardado).
+  const [cupoTouched, setCupoTouched] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const { preview, loading: previewLoading } = useCupoPreview(form.ingreso_base);
+
+  // Auto-rellena el cupo con el preaprobado mientras el usuario no lo haya tocado.
+  useEffect(() => {
+    if (preview && !cupoTouched) {
+      setForm((f) => ({ ...f, cupo_credito: String(preview.cupo_total) }));
+    }
+  }, [preview, cupoTouched]);
 
   useEffect(() => {
     let cancelled = false;
@@ -99,22 +118,46 @@ const ClientesGestion = () => {
   const handleLast = () =>
     setPage(Math.max(0, Math.ceil(filtered.length / rowsPerPage) - 1));
 
-  const handleFormChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
+  /**
+   * Setter genérico para los campos del formulario. Marca cupoTouched=true
+   * si el usuario edita manualmente cupo_credito, para que el auto-fill
+   * del preview no sobreescriba lo que está digitando.
+   */
+  const setField = (key, value) => {
+    if (key === "cupo_credito") setCupoTouched(true);
+    setForm((f) => ({ ...f, [key]: value }));
   };
 
-  const validate = () => {
-    if (
-      !form.nombre ||
-      !form.documento ||
-      !form.telefono ||
-      !form.direccion ||
-      form.cupo_credito === ""
-    ) {
+  const validate = ({ requireReferencia }) => {
+    const requeridos = [
+      ["nombre", form.nombre],
+      ["documento", form.documento],
+      ["cupo_credito", form.cupo_credito],
+      ["ingreso_base", form.ingreso_base],
+    ];
+    if (requireReferencia) {
+      requeridos.push(
+        ["referencia_nombre", form.referencia_nombre],
+        ["referencia_relacion", form.referencia_relacion],
+      );
+    }
+    const falta = requeridos.find(([, v]) => v === "" || v == null);
+    if (falta) {
       Swal.fire({
         icon: "warning",
         title: "Campos incompletos",
-        text: "Completa todos los campos del cliente.",
+        text: `Completa el campo: ${falta[0].replace(/_/g, " ")}.`,
+      });
+      return false;
+    }
+    if (
+      form.referencia_relacion &&
+      !RELACIONES.includes(form.referencia_relacion)
+    ) {
+      Swal.fire({
+        icon: "warning",
+        title: "Relación inválida",
+        text: `Selecciona una de: ${RELACIONES.join(", ")}.`,
       });
       return false;
     }
@@ -124,23 +167,65 @@ const ClientesGestion = () => {
   const buildPayload = () => ({
     nombre: form.nombre,
     documento: form.documento,
-    telefono: form.telefono,
-    direccion: form.direccion,
+    telefono: form.telefono || null,
+    direccion: form.direccion || null,
     cupo_credito: Number(form.cupo_credito),
+    ingreso_base: form.ingreso_base === "" ? null : Number(form.ingreso_base),
+    referencia_nombre: form.referencia_nombre || null,
+    referencia_telefono: form.referencia_telefono || null,
+    referencia_relacion: form.referencia_relacion || null,
   });
 
+  const handleOpenRegistrar = () => {
+    setForm(defaultCliente);
+    setCupoTouched(false);
+    setOpenRegistrar(true);
+  };
+
   const handleAdd = async () => {
-    if (!validate()) return;
+    if (!validate({ requireReferencia: true })) return;
     setSaving(true);
     try {
       const created = await api.post("/clientes", buildPayload());
       setItems((prev) => [created, ...prev]);
-      setOpen(false);
+      setOpenRegistrar(false);
       setForm(defaultCliente);
+      setCupoTouched(false);
     } catch (err) {
       Swal.fire({
         icon: "error",
         title: "No se pudo crear",
+        text: extractValidationMessage(err),
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleOpenEditar = (cliente) => {
+    setForm({ ...defaultCliente, ...cliente });
+    setSelectedId(cliente.id);
+    // Si el cliente ya tiene cupo guardado, no queremos sobreescribirlo con el preview.
+    setCupoTouched(true);
+    setOpenEditar(true);
+  };
+
+  const handleEdit = async () => {
+    if (!validate({ requireReferencia: false })) return;
+    setSaving(true);
+    try {
+      const updated = await api.put(`/clientes/${selectedId}`, buildPayload());
+      setItems((prev) =>
+        prev.map((c) => (c.id === selectedId ? updated : c)),
+      );
+      setOpenEditar(false);
+      setSelectedId(null);
+      setForm(defaultCliente);
+      setCupoTouched(false);
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo actualizar",
         text: extractValidationMessage(err),
       });
     } finally {
@@ -185,28 +270,6 @@ const ClientesGestion = () => {
     }
   };
 
-  const handleEdit = async () => {
-    if (!validate()) return;
-    setSaving(true);
-    try {
-      const updated = await api.put(`/clientes/${selectedId}`, buildPayload());
-      setItems((prev) =>
-        prev.map((c) => (c.id === selectedId ? updated : c)),
-      );
-      setOpenEditar(false);
-      setSelectedId(null);
-      setForm(defaultCliente);
-    } catch (err) {
-      Swal.fire({
-        icon: "error",
-        title: "No se pudo actualizar",
-        text: extractValidationMessage(err),
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <Box p={4}>
       <Box
@@ -217,7 +280,7 @@ const ClientesGestion = () => {
         flexWrap="wrap"
         gap={2}
       >
-        <Button variant="contained" color="primary" onClick={() => { setForm(defaultCliente); setOpen(true); }}>
+        <Button variant="contained" color="primary" onClick={handleOpenRegistrar}>
           Registrar cliente
         </Button>
         <Typography variant="h4" component="h1">
@@ -231,6 +294,7 @@ const ClientesGestion = () => {
           onChange={(e) => setSearchTerm(e.target.value.toLowerCase())}
         />
       </Box>
+
       <TableContainer component={Paper}>
         <Table>
           <TableHead>
@@ -238,8 +302,8 @@ const ClientesGestion = () => {
               <TableCell>Nombre</TableCell>
               <TableCell>Documento</TableCell>
               <TableCell>Teléfono</TableCell>
-              <TableCell>Dirección</TableCell>
               <TableCell>Cupo crédito</TableCell>
+              <TableCell>Ingreso base</TableCell>
               <TableCell align="right">Acciones</TableCell>
             </TableRow>
           </TableHead>
@@ -258,9 +322,9 @@ const ClientesGestion = () => {
                     <TableRow key={c.id}>
                       <TableCell>{c.nombre}</TableCell>
                       <TableCell>{c.documento}</TableCell>
-                      <TableCell>{c.telefono}</TableCell>
-                      <TableCell>{c.direccion}</TableCell>
+                      <TableCell>{c.telefono || "—"}</TableCell>
                       <TableCell>{c.cupo_credito}</TableCell>
+                      <TableCell>{c.ingreso_base ?? "—"}</TableCell>
                       <TableCell align="right">
                         <IconButton
                           color="primary"
@@ -271,11 +335,7 @@ const ClientesGestion = () => {
                         </IconButton>
                         <IconButton
                           color="secondary"
-                          onClick={() => {
-                            setForm(c);
-                            setSelectedId(c.id);
-                            setOpenEditar(true);
-                          }}
+                          onClick={() => handleOpenEditar(c)}
                         >
                           <EditIcon />
                         </IconButton>
@@ -296,6 +356,7 @@ const ClientesGestion = () => {
           </TableBody>
         </Table>
       </TableContainer>
+
       <Box display="flex" justifyContent="flex-end" alignItems="center">
         <IconButton onClick={handleFirst} disabled={page === 0} aria-label="first page">
           <FirstPageIcon />
@@ -319,31 +380,44 @@ const ClientesGestion = () => {
         </IconButton>
       </Box>
 
-      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="sm">
+      <Dialog
+        open={openRegistrar}
+        onClose={() => setOpenRegistrar(false)}
+        fullWidth
+        maxWidth="md"
+      >
         <DialogTitle>Registrar cliente</DialogTitle>
         <DialogContent>
-          <TextField margin="dense" label="Nombre completo" name="nombre" fullWidth value={form.nombre} onChange={handleFormChange} />
-          <TextField margin="dense" label="Documento" name="documento" fullWidth value={form.documento} onChange={handleFormChange} />
-          <TextField margin="dense" label="Teléfono" name="telefono" fullWidth value={form.telefono} onChange={handleFormChange} />
-          <TextField margin="dense" label="Dirección" name="direccion" fullWidth value={form.direccion} onChange={handleFormChange} />
-          <TextField margin="dense" label="Cupo de crédito autorizado" name="cupo_credito" type="number" fullWidth value={form.cupo_credito} onChange={handleFormChange} />
+          <ClienteFormFields
+            form={form}
+            setField={setField}
+            preview={preview}
+            previewLoading={previewLoading}
+          />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpen(false)}>Cancelar</Button>
+          <Button onClick={() => setOpenRegistrar(false)}>Cancelar</Button>
           <Button onClick={handleAdd} variant="contained" color="primary" disabled={saving}>
             Guardar
           </Button>
         </DialogActions>
       </Dialog>
 
-      <Dialog open={openEditar} onClose={() => setOpenEditar(false)} fullWidth maxWidth="sm">
+      <Dialog
+        open={openEditar}
+        onClose={() => setOpenEditar(false)}
+        fullWidth
+        maxWidth="md"
+      >
         <DialogTitle>Editar cliente</DialogTitle>
         <DialogContent>
-          <TextField margin="dense" label="Nombre completo" name="nombre" fullWidth value={form.nombre} onChange={handleFormChange} />
-          <TextField margin="dense" label="Documento" name="documento" fullWidth value={form.documento} onChange={handleFormChange} />
-          <TextField margin="dense" label="Teléfono" name="telefono" fullWidth value={form.telefono} onChange={handleFormChange} />
-          <TextField margin="dense" label="Dirección" name="direccion" fullWidth value={form.direccion} onChange={handleFormChange} />
-          <TextField margin="dense" label="Cupo de crédito" name="cupo_credito" type="number" fullWidth value={form.cupo_credito} onChange={handleFormChange} />
+          <ClienteFormFields
+            form={form}
+            setField={setField}
+            preview={preview}
+            previewLoading={previewLoading}
+            referenciaOpcional
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenEditar(false)}>Cancelar</Button>
@@ -352,7 +426,6 @@ const ClientesGestion = () => {
           </Button>
         </DialogActions>
       </Dialog>
-
     </Box>
   );
 };

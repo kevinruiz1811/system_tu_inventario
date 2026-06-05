@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, useCallback } from "react";
 import {
   Box,
   Typography,
@@ -8,6 +8,10 @@ import {
   Skeleton,
   Tooltip as MuiTooltip,
   IconButton,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
 } from "@mui/material";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import PaidIcon from "@mui/icons-material/Paid";
@@ -65,8 +69,22 @@ const tickMoney = (v) => {
 function TooltipMonto({ active, payload, label }) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload;
-  const val = row.value ?? row.total ?? row.saldo ?? row.unidades ?? row.compras ?? row.abonos;
-  const isUnits = (row.unidades != null && payload[0].dataKey === "unidades") || row.value === row.unidades;
+  // Preferimos el valor de la serie que se está renderizando (dataKey) y caemos
+  // a los nombres de campo conocidos. Incluye `cobrado` (ganancia por mes) y
+  // `valor` (top productos), que antes faltaban y mostraban "undefined".
+  const val =
+    row[payload[0].dataKey] ??
+    row.value ??
+    row.total ??
+    row.saldo ??
+    row.unidades ??
+    row.compras ??
+    row.abonos ??
+    row.cobrado ??
+    row.valor;
+  const isUnits =
+    (row.unidades != null && payload[0].dataKey === "unidades") ||
+    row.value === row.unidades;
   return (
     <Paper elevation={3} sx={{ px: 1.5, py: 1 }}>
       <Typography variant="caption" color="text.secondary" display="block">
@@ -228,23 +246,30 @@ const ReportsContent = () => {
   const [ventas, setVentas] = useState([]);
   const [clientes, setClientes] = useState([]);
   const [productos, setProductos] = useState([]);
+  // Reporte de ganancia (Fase 6) — calculado server-side por GananciaService.
+  const [ganancia, setGanancia] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
+  // Filtro de periodo: 'todos' o un año/mes específico.
+  const [filtroAnio, setFiltroAnio] = useState("todos");
+  const [filtroMes, setFiltroMes] = useState("todos");
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     (async () => {
       try {
-        const [v, c, p] = await Promise.all([
+        const [v, c, p, g] = await Promise.all([
           api.get("/ventas"),
           api.get("/clientes"),
           api.get("/productos"),
+          api.get("/reportes/ganancia?meses=24"),
         ]);
         if (cancelled) return;
         setVentas((Array.isArray(v) ? v : []).map(normalizeVenta));
         setClientes(Array.isArray(c) ? c : []);
         setProductos(Array.isArray(p) ? p : []);
+        setGanancia(g);
       } catch (err) {
         Swal.fire({
           icon: "error",
@@ -260,14 +285,62 @@ const ReportsContent = () => {
     };
   }, [refreshTick, location.pathname]);
 
+  // Años presentes en las ventas, para poblar el selector del filtro.
+  const aniosDisponibles = useMemo(() => {
+    const set = new Set();
+    for (const v of ventas) {
+      const y = String(v.fecha || "").slice(0, 4);
+      if (/^\d{4}$/.test(y)) set.add(y);
+    }
+    return Array.from(set).sort();
+  }, [ventas]);
+
+  // ¿La fecha 'YYYY-MM-DD' cae dentro del periodo seleccionado?
+  const periodoMatch = useCallback(
+    (fechaStr) => {
+      const s = String(fechaStr || "");
+      if (filtroAnio !== "todos" && s.slice(0, 4) !== filtroAnio) return false;
+      if (filtroMes !== "todos" && s.slice(5, 7) !== filtroMes) return false;
+      return true;
+    },
+    [filtroAnio, filtroMes],
+  );
+
+  const hayFiltro = filtroAnio !== "todos" || filtroMes !== "todos";
+
+  // Ventas cuya fecha cae en el periodo. Las métricas de flujo (cartera, ventas,
+  // abonos) usan esto; las de inventario son una foto actual (no se filtran).
+  const ventasPeriodo = useMemo(
+    () => ventas.filter((v) => periodoMatch(v.fecha)),
+    [ventas, periodoMatch],
+  );
+
+  // Ganancia cobrada que cae en el periodo (la serie por_mes ya viene del back).
+  const gananciaPorMesPeriodo = useMemo(() => {
+    const serie = ganancia?.por_mes ?? [];
+    return serie.filter((m) => {
+      const mes = String(m.mes || "");
+      if (filtroAnio !== "todos" && mes.slice(0, 4) !== filtroAnio) return false;
+      if (filtroMes !== "todos" && mes.slice(5, 7) !== filtroMes) return false;
+      return true;
+    });
+  }, [ganancia, filtroAnio, filtroMes]);
+
+  const gananciaCobradaPeriodo = useMemo(
+    () => gananciaPorMesPeriodo.reduce((s, m) => s + (Number(m.cobrado) || 0), 0),
+    [gananciaPorMesPeriodo],
+  );
+
   const kpis = useMemo(() => {
-    const cartera = ventas.reduce((s, v) => s + getSaldo(v), 0);
-    const totalCompras = ventas.reduce(
+    const flujo = ventasPeriodo; // métricas de ventas → filtradas por periodo
+    const cartera = flujo.reduce((s, v) => s + getSaldo(v), 0);
+    const totalCompras = flujo.reduce(
       (s, v) => s + (Number(v.valor_total) || 0),
       0,
     );
-    const totalAbonos = ventas.reduce((s, v) => s + sumAbonos(v.abonos), 0);
-    const ventasConSaldo = ventas.filter((v) => getSaldo(v) > 0).length;
+    const totalAbonos = flujo.reduce((s, v) => s + sumAbonos(v.abonos), 0);
+    const ventasConSaldo = flujo.filter((v) => getSaldo(v) > 0).length;
+    // Inventario: foto actual, no depende del periodo.
     const totalUnidades = productos.reduce(
       (s, p) => s + (Number(p.cantidad) || 0),
       0,
@@ -281,7 +354,7 @@ const ReportsContent = () => {
       (p) => (Number(p.cantidad) || 0) === 0,
     ).length;
     const clientesConDeuda = new Set(
-      ventas.filter((v) => getSaldo(v) > 0).map((v) => String(v.cliente_id)),
+      flujo.filter((v) => getSaldo(v) > 0).map((v) => String(v.cliente_id)),
     ).size;
     return {
       cartera,
@@ -293,14 +366,14 @@ const ReportsContent = () => {
       agotados,
       clientesConDeuda,
       totalProductos: productos.length,
-      totalVentas: ventas.length,
+      totalVentas: flujo.length,
       totalClientes: clientes.length,
     };
-  }, [ventas, clientes, productos]);
+  }, [ventasPeriodo, clientes, productos]);
 
   const series = useMemo(
-    () => buildSeries(ventas, clientes, productos),
-    [ventas, clientes, productos],
+    () => buildSeries(ventasPeriodo, clientes, productos),
+    [ventasPeriodo, clientes, productos],
   );
 
   return (
@@ -322,12 +395,64 @@ const ReportsContent = () => {
             clientes y productos.
           </Typography>
         </Box>
-        <MuiTooltip title="Refrescar datos">
-          <IconButton onClick={() => setRefreshTick((n) => n + 1)} disabled={loading}>
-            <RefreshIcon />
-          </IconButton>
-        </MuiTooltip>
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+          <FormControl size="small" sx={{ minWidth: 120 }}>
+            <InputLabel id="filtro-anio">Año</InputLabel>
+            <Select
+              labelId="filtro-anio"
+              label="Año"
+              value={filtroAnio}
+              onChange={(e) => setFiltroAnio(e.target.value)}
+            >
+              <MenuItem value="todos">Todos</MenuItem>
+              {aniosDisponibles.map((a) => (
+                <MenuItem key={a} value={a}>
+                  {a}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <FormControl size="small" sx={{ minWidth: 130 }}>
+            <InputLabel id="filtro-mes">Mes</InputLabel>
+            <Select
+              labelId="filtro-mes"
+              label="Mes"
+              value={filtroMes}
+              onChange={(e) => setFiltroMes(e.target.value)}
+            >
+              <MenuItem value="todos">Todos</MenuItem>
+              {[
+                ["01", "Enero"], ["02", "Febrero"], ["03", "Marzo"],
+                ["04", "Abril"], ["05", "Mayo"], ["06", "Junio"],
+                ["07", "Julio"], ["08", "Agosto"], ["09", "Septiembre"],
+                ["10", "Octubre"], ["11", "Noviembre"], ["12", "Diciembre"],
+              ].map(([num, nombre]) => (
+                <MenuItem key={num} value={num}>
+                  {nombre}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <MuiTooltip title="Refrescar datos">
+            <IconButton onClick={() => setRefreshTick((n) => n + 1)} disabled={loading}>
+              <RefreshIcon />
+            </IconButton>
+          </MuiTooltip>
+        </Stack>
       </Stack>
+
+      {hayFiltro && (
+        <Chip
+          color="primary"
+          variant="outlined"
+          onDelete={() => {
+            setFiltroAnio("todos");
+            setFiltroMes("todos");
+          }}
+          label={`Filtrando: ${filtroMes !== "todos" ? `${filtroMes}/` : ""}${filtroAnio !== "todos" ? filtroAnio : "todos los años"} · ${kpis.totalVentas} ventas`}
+          sx={{ mb: 2 }}
+        />
+      )}
 
       {/* KPI cards */}
       <Box
@@ -410,6 +535,88 @@ const ReportsContent = () => {
             />
           </>
         )}
+      </Box>
+
+      {/* Sección Ganancia Financiera (Fase 6) */}
+      <Box sx={{ mt: 1, mb: 3 }}>
+        <Typography variant="h6" fontWeight={700} sx={{ mb: 0.5 }}>
+          Ganancia financiera
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Intereses generados por las ventas a crédito. La ganancia cobrada se
+          calcula prorrateando cada abono entre el capital y el interés de la
+          cuota a la que se aplica.
+        </Typography>
+
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" },
+            gap: 2,
+            mb: 2,
+          }}
+        >
+          {loading || !ganancia ? (
+            Array.from({ length: 3 }).map((_, i) => (
+              <Skeleton key={i} variant="rounded" height={92} />
+            ))
+          ) : (
+            <>
+              <KpiCard
+                label={hayFiltro ? "GANANCIA COBRADA (PERIODO)" : "GANANCIA COBRADA"}
+                value={formatMoney(hayFiltro ? gananciaCobradaPeriodo : ganancia.resumen.cobrado)}
+                icon={<PaidIcon />}
+                color="success.main"
+                sub={hayFiltro ? "Intereses recibidos en el periodo" : "Intereses recibidos hasta hoy"}
+              />
+              <KpiCard
+                label="GANANCIA PENDIENTE"
+                value={formatMoney(ganancia.resumen.pendiente)}
+                icon={<PaymentsIcon />}
+                color="warning.main"
+                sub="Intereses por cobrar (total)"
+              />
+              <KpiCard
+                label="GANANCIA TOTAL PREVISTA"
+                value={formatMoney(ganancia.resumen.total_previsto)}
+                icon={<ReceiptLongIcon />}
+                color="primary.main"
+                sub="Suma de intereses del plan (total)"
+              />
+            </>
+          )}
+        </Box>
+
+        <ChartBox
+          title="Ganancia cobrada por mes"
+          subtitle="Intereses efectivamente recibidos, agrupados por la fecha del abono"
+          minH={280}
+        >
+          {loading || !ganancia ? (
+            <Skeleton variant="rounded" height="100%" />
+          ) : gananciaPorMesPeriodo.every((m) => m.cobrado === 0) ? (
+            <EmptyChart msg="No se cobraron intereses en este periodo." />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={gananciaPorMesPeriodo}
+                margin={{ top: 8, right: 8, left: 0, bottom: 32 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                <XAxis
+                  dataKey="mes"
+                  tick={{ fontSize: 11 }}
+                  angle={-25}
+                  textAnchor="end"
+                  height={60}
+                />
+                <YAxis tickFormatter={tickMoney} width={48} tick={{ fontSize: 11 }} />
+                <Tooltip content={<TooltipMonto />} />
+                <Bar dataKey="cobrado" name="Ganancia cobrada" fill="#2e7d32" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </ChartBox>
       </Box>
 
       {/* Charts */}

@@ -1,25 +1,43 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers;
 
 use App\Models\Cliente;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
-class ClienteController extends Controller
+final class ClienteController extends Controller
 {
-    public function index()
+    /**
+     * Relaciones permitidas para 'referencia_relacion'. Centralizadas para
+     * mantenerlas consistentes entre store y update (y futuras pantallas).
+     *
+     * @var list<string>
+     */
+    private const RELACIONES_PERMITIDAS = ['Familiar', 'Amigo', 'Laboral', 'Otro'];
+
+    public function index(): JsonResponse
     {
-        return Cliente::query()->orderByDesc('id')->get();
+        return response()->json(Cliente::query()->orderByDesc('id')->get());
     }
 
-    public function store(Request $request)
+    public function store(Request $request): JsonResponse
     {
+        $relacionesIn = implode(',', self::RELACIONES_PERMITIDAS);
+
         $data = $request->validate([
             'nombre' => 'required|string|max:255',
             'documento' => 'required|string|max:50|unique:clientes,documento',
             'telefono' => 'nullable|string|max:50',
             'direccion' => 'nullable|string|max:255',
             'cupo_credito' => 'required|numeric|min:0',
+            'ingreso_base' => 'required|numeric|min:0.01',
+            // Persona de referencia: requerida al crear según el requerimiento.
+            'referencia_nombre' => 'required|string|max:255',
+            'referencia_telefono' => 'nullable|string|max:50',
+            'referencia_relacion' => "required|string|in:{$relacionesIn}",
         ]);
 
         $cliente = Cliente::create($data);
@@ -27,30 +45,39 @@ class ClienteController extends Controller
         return response()->json($cliente, 201);
     }
 
-    public function show($id)
+    public function show(int $id): JsonResponse
     {
-        return Cliente::findOrFail($id);
+        return response()->json(Cliente::findOrFail($id));
     }
 
-    public function update(Request $request, $id)
+    public function update(Request $request, int $id): JsonResponse
     {
         $cliente = Cliente::findOrFail($id);
+        $relacionesIn = implode(',', self::RELACIONES_PERMITIDAS);
 
+        // En update todos los campos nuevos quedan nullable: permite editar
+        // clientes legacy creados antes del requerimiento de referencia.
+        // La UI los presenta como recomendados pero no bloqueantes.
         $data = $request->validate([
             'nombre' => 'required|string|max:255',
-            'documento' => 'required|string|max:50|unique:clientes,documento,' . $cliente->id,
+            'documento' => "required|string|max:50|unique:clientes,documento,{$cliente->id}",
             'telefono' => 'nullable|string|max:50',
             'direccion' => 'nullable|string|max:255',
             'cupo_credito' => 'required|numeric|min:0',
+            'ingreso_base' => 'nullable|numeric|min:0.01',
+            'referencia_nombre' => 'nullable|string|max:255',
+            'referencia_telefono' => 'nullable|string|max:50',
+            'referencia_relacion' => "nullable|string|in:{$relacionesIn}",
         ]);
 
         $cliente->update($data);
 
-        return $cliente;
+        return response()->json($cliente);
     }
 
-    public function destroy($id)
+    public function destroy(int $id): JsonResponse
     {
-        return Cliente::destroy($id);
+        Cliente::destroy($id);
+        return response()->json(['ok' => true]);
     }
 }

@@ -15,12 +15,17 @@ class Cliente extends Model
         'telefono',
         'direccion',
         'cupo_credito',
+        'ingreso_base',
+        'referencia_nombre',
+        'referencia_telefono',
+        'referencia_relacion',
     ];
 
     protected function casts(): array
     {
         return [
             'cupo_credito' => 'decimal:2',
+            'ingreso_base' => 'decimal:2',
         ];
     }
 

@@ -61,6 +61,19 @@ import ItemsEditor, {
   validateItems,
   itemsToPayload,
 } from "../ventas/ItemsEditor";
+import CuotasPlanPreview from "../ventas/CuotasPlanPreview";
+import CuotasTable from "../ventas/CuotasTable";
+import { usePlanPreview } from "../ventas/usePlanPreview";
+import { descargarFacturaVenta } from "../../utils/facturaVentaPDF";
+import ClienteFormFields, { RELACIONES } from "./ClienteFormFields";
+import { useCupoPreview } from "./useCupoPreview";
+import {
+  Collapse,
+} from "@mui/material";
+import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
+
+const DEFAULT_NUMERO_CUOTAS = 12;
 
 const defaultCliente = {
   id: null,
@@ -69,11 +82,16 @@ const defaultCliente = {
   telefono: "",
   direccion: "",
   cupo_credito: "",
+  ingreso_base: "",
+  referencia_nombre: "",
+  referencia_telefono: "",
+  referencia_relacion: "",
 };
 
 const defaultVenta = () => ({
   cliente_id: "",
   items: [emptyItem()],
+  numero_cuotas: DEFAULT_NUMERO_CUOTAS,
   abono_inicial: "",
   fecha: new Date().toISOString().slice(0, 10),
 });
@@ -94,9 +112,39 @@ function ClienteDetalleContent() {
 
   const [openEdit, setOpenEdit] = useState(false);
   const [editForm, setEditForm] = useState(defaultCliente);
+  // En edición ya hay un cupo guardado: no queremos que el preview lo sobreescriba.
+  const [cupoTouchedEdit, setCupoTouchedEdit] = useState(true);
+  const { preview: editPreview, loading: editPreviewLoading } = useCupoPreview(
+    editForm.ingreso_base,
+  );
+
+  // Filas expandidas en la tabla "Ventas del cliente" (para mostrar cuotas).
+  const [expandedRows, setExpandedRows] = useState({});
+  const toggleExpand = (ventaId) =>
+    setExpandedRows((prev) => ({ ...prev, [ventaId]: !prev[ventaId] }));
+
+  // Auto-rellena el cupo cuando llega un preview nuevo y el admin no lo ha tocado.
+  // Declarado aquí (no después de los early returns) para respetar las reglas de hooks.
+  useEffect(() => {
+    if (editPreview && !cupoTouchedEdit) {
+      setEditForm((f) => ({ ...f, cupo_credito: String(editPreview.cupo_total) }));
+    }
+  }, [editPreview, cupoTouchedEdit]);
 
   const [openVenta, setOpenVenta] = useState(false);
   const [createVenta, setCreateVenta] = useState(defaultVenta());
+
+  // Capital del modal de creación de venta (derivado de items).
+  // Declarado DESPUÉS del useState(createVenta) — sin esto cae en TDZ.
+  const capitalCreate = useMemo(
+    () => totalDesdeItems(createVenta.items),
+    [createVenta.items],
+  );
+  const { plan: planPreview, loading: planLoading } = usePlanPreview(
+    capitalCreate,
+    createVenta.numero_cuotas,
+    createVenta.fecha,
+  );
 
   const [openAbono, setOpenAbono] = useState(false);
   const [abonoForm, setAbonoForm] = useState({
@@ -166,7 +214,16 @@ function ClienteDetalleContent() {
       0,
     );
     const deuda = ventasCliente.reduce((s, v) => s + getSaldo(v), 0);
-    return { totalComprado, totalAbonado, deuda };
+    const interesMora = ventasCliente.reduce(
+      (s, v) => s + (Number(v.interes_mora) || 0),
+      0,
+    );
+    const enMora = ventasCliente.some((v) => v.tiene_mora);
+    const diasMoraMax = ventasCliente.reduce(
+      (m, v) => Math.max(m, Number(v.dias_mora) || 0),
+      0,
+    );
+    return { totalComprado, totalAbonado, deuda, interesMora, enMora, diasMoraMax };
   }, [ventasCliente]);
 
   const timeline = useMemo(() => {
@@ -231,18 +288,44 @@ function ClienteDetalleContent() {
 
   const handleOpenEdit = () => {
     setEditForm({ ...defaultCliente, ...cliente });
+    // Marca el cupo como "tocado" porque ya tiene un valor del cliente guardado:
+    // no queremos que el preview lo sobreescriba al cargar el modal.
+    setCupoTouchedEdit(true);
     setOpenEdit(true);
+  };
+
+  const setEditField = (key, value) => {
+    if (key === "cupo_credito") setCupoTouchedEdit(true);
+    if (key === "ingreso_base") {
+      // Si el admin cambia el ingreso, queremos que el cupo vuelva a recalcularse.
+      // Solo des-tocamos el cupo si el ingreso CAMBIA y el cupo aún no se editó manualmente.
+      setCupoTouchedEdit(false);
+    }
+    setEditForm((f) => ({ ...f, [key]: value }));
   };
 
   const handleSaveEdit = async () => {
     if (
       !editForm.nombre ||
       !editForm.documento ||
-      !editForm.telefono ||
-      !editForm.direccion ||
       editForm.cupo_credito === ""
     ) {
-      Swal.fire({ icon: "warning", title: "Completa todos los campos." });
+      Swal.fire({
+        icon: "warning",
+        title: "Campos incompletos",
+        text: "Nombre, documento y cupo son obligatorios.",
+      });
+      return;
+    }
+    if (
+      editForm.referencia_relacion &&
+      !RELACIONES.includes(editForm.referencia_relacion)
+    ) {
+      Swal.fire({
+        icon: "warning",
+        title: "Relación inválida",
+        text: `Selecciona una de: ${RELACIONES.join(", ")}.`,
+      });
       return;
     }
     setSaving(true);
@@ -250,9 +333,14 @@ function ClienteDetalleContent() {
       const updated = await api.put(`/clientes/${id}`, {
         nombre: editForm.nombre,
         documento: editForm.documento,
-        telefono: editForm.telefono,
-        direccion: editForm.direccion,
+        telefono: editForm.telefono || null,
+        direccion: editForm.direccion || null,
         cupo_credito: Number(editForm.cupo_credito),
+        ingreso_base:
+          editForm.ingreso_base === "" ? null : Number(editForm.ingreso_base),
+        referencia_nombre: editForm.referencia_nombre || null,
+        referencia_telefono: editForm.referencia_telefono || null,
+        referencia_relacion: editForm.referencia_relacion || null,
       });
       setCliente(updated);
       setOpenEdit(false);
@@ -306,6 +394,7 @@ function ClienteDetalleContent() {
       await api.post("/ventas", {
         cliente_id: Number(id),
         fecha: createVenta.fecha,
+        numero_cuotas: Number(createVenta.numero_cuotas) || DEFAULT_NUMERO_CUOTAS,
         abono_inicial: abonoIni > 0 ? abonoIni : 0,
         items: itemsToPayload(createVenta.items),
       });
@@ -651,6 +740,88 @@ function ClienteDetalleContent() {
         </Box>
       </Box>
 
+      {/* Información financiera del cliente: ingreso reportado + persona de referencia */}
+      <Paper
+        sx={{
+          p: 2.5,
+          mb: 3,
+          borderRadius: 3,
+          border: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Typography variant="subtitle1" fontWeight={700} sx={{ mb: 1.5 }}>
+          Información adicional
+        </Typography>
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: { xs: "1fr", sm: "1fr 2fr" },
+            gap: 2,
+          }}
+        >
+          <Box>
+            <Typography variant="caption" color="text.secondary" fontWeight={700}>
+              INGRESO BASE REPORTADO
+            </Typography>
+            <Typography variant="body1" fontWeight={700} sx={{ mt: 0.25 }}>
+              {cliente.ingreso_base != null
+                ? formatMoney(cliente.ingreso_base)
+                : "—"}
+            </Typography>
+            {cliente.ingreso_base != null && (
+              <Typography variant="caption" color="text.secondary">
+                Cuota máx. estimada:{" "}
+                {formatMoney(Number(cliente.ingreso_base) * 0.25)}
+              </Typography>
+            )}
+          </Box>
+          <Box>
+            <Typography variant="caption" color="text.secondary" fontWeight={700}>
+              PERSONA DE REFERENCIA
+            </Typography>
+            {cliente.referencia_nombre ? (
+              <Box sx={{ mt: 0.25 }}>
+                <Typography variant="body1" fontWeight={700}>
+                  {cliente.referencia_nombre}
+                </Typography>
+                <Stack
+                  direction="row"
+                  spacing={2}
+                  flexWrap="wrap"
+                  sx={{ mt: 0.25, color: "text.secondary" }}
+                >
+                  {cliente.referencia_telefono && (
+                    <Typography variant="caption">
+                      Tel.: {cliente.referencia_telefono}
+                    </Typography>
+                  )}
+                  {cliente.referencia_relacion && (
+                    <Chip
+                      size="small"
+                      label={cliente.referencia_relacion}
+                      variant="outlined"
+                    />
+                  )}
+                </Stack>
+              </Box>
+            ) : (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+                Sin referencia registrada
+              </Typography>
+            )}
+          </Box>
+        </Box>
+      </Paper>
+
+      {stats.enMora && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          <b>Cliente en mora</b> ({stats.diasMoraMax} días de atraso máximo). No se
+          le pueden registrar nuevas ventas hasta ponerse al día. Interés de mora
+          acumulado: <b>{formatMoney(stats.interesMora)}</b>.
+        </Alert>
+      )}
+
       <Stack
         direction={{ xs: "column", sm: "row" }}
         spacing={1.5}
@@ -658,14 +829,19 @@ function ClienteDetalleContent() {
         flexWrap="wrap"
         useFlexGap
       >
-        <Button
-          variant="contained"
-          color="primary"
-          startIcon={<AddCardIcon />}
-          onClick={handleOpenVenta}
-        >
-          Nueva venta
-        </Button>
+        <Tooltip title={stats.enMora ? "Cliente en mora: no se le puede vender" : ""}>
+          <span>
+            <Button
+              variant="contained"
+              color="primary"
+              startIcon={<AddCardIcon />}
+              onClick={handleOpenVenta}
+              disabled={stats.enMora}
+            >
+              Nueva venta
+            </Button>
+          </span>
+        </Tooltip>
         <Button
           variant="contained"
           color="success"
@@ -715,9 +891,11 @@ function ClienteDetalleContent() {
             <Table size="small">
               <TableHead>
                 <TableRow>
+                  <TableCell sx={{ width: 40 }} />
                   <TableCell>Fecha</TableCell>
                   <TableCell>Descripción</TableCell>
-                  <TableCell align="right">Total</TableCell>
+                  <TableCell>Plan</TableCell>
+                  <TableCell align="right">Total a pagar</TableCell>
                   <TableCell align="right">Saldo</TableCell>
                   <TableCell>Estado</TableCell>
                   <TableCell align="right">Acciones</TableCell>
@@ -726,7 +904,7 @@ function ClienteDetalleContent() {
               <TableBody>
                 {ventasCliente.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                    <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
                       <Typography variant="body2" color="text.secondary">
                         Este cliente aún no tiene ventas registradas.
                       </Typography>
@@ -735,38 +913,120 @@ function ClienteDetalleContent() {
                 ) : (
                   ventasCliente.map((v) => {
                     const saldo = getSaldo(v);
+                    const expanded = Boolean(expandedRows[v.id]);
+                    const tieneCuotas = Array.isArray(v.cuotas) && v.cuotas.length > 0;
+                    const cuotasAtrasadas = tieneCuotas
+                      ? v.cuotas.filter((c) => c.estado === "atrasada").length
+                      : 0;
                     return (
-                      <TableRow key={v.id} hover>
-                        <TableCell>{v.fecha || "—"}</TableCell>
-                        <TableCell sx={{ maxWidth: 240 }}>
-                          <Typography variant="body2" noWrap title={v.descripcion}>
-                            {v.descripcion}
-                          </Typography>
-                        </TableCell>
-                        <TableCell align="right">{formatMoney(v.valor_total)}</TableCell>
-                        <TableCell align="right">{formatMoney(saldo)}</TableCell>
-                        <TableCell>
-                          {saldo <= 0 ? (
-                            <Chip size="small" color="success" variant="outlined" label="Pagada" />
-                          ) : (
-                            <Chip size="small" color="warning" variant="outlined" label="Pendiente" />
-                          )}
-                        </TableCell>
-                        <TableCell align="right">
-                          <Tooltip title="Cancelar venta (devuelve stock)">
-                            <span>
+                      <React.Fragment key={v.id}>
+                        <TableRow hover>
+                          <TableCell>
+                            {tieneCuotas && (
                               <IconButton
                                 size="small"
-                                color="error"
-                                onClick={() => handleCancelarVenta(v)}
-                                disabled={saving}
+                                onClick={() => toggleExpand(v.id)}
+                                aria-label={expanded ? "ocultar cuotas" : "ver cuotas"}
                               >
-                                <DeleteIcon fontSize="small" />
+                                {expanded ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
                               </IconButton>
-                            </span>
-                          </Tooltip>
-                        </TableCell>
-                      </TableRow>
+                            )}
+                          </TableCell>
+                          <TableCell>{v.fecha || "—"}</TableCell>
+                          <TableCell sx={{ maxWidth: 220 }}>
+                            <Typography variant="body2" noWrap title={v.descripcion}>
+                              {v.descripcion}
+                            </Typography>
+                          </TableCell>
+                          <TableCell>
+                            {tieneCuotas ? (
+                              <Stack direction="row" spacing={0.5} alignItems="center">
+                                <Chip
+                                  size="small"
+                                  variant="outlined"
+                                  label={`${v.numero_cuotas} cuotas`}
+                                />
+                                {cuotasAtrasadas > 0 && (
+                                  <Chip
+                                    size="small"
+                                    color="error"
+                                    label={`${cuotasAtrasadas} en mora`}
+                                  />
+                                )}
+                              </Stack>
+                            ) : (
+                              <Typography variant="caption" color="text.secondary">
+                                Sin plan
+                              </Typography>
+                            )}
+                          </TableCell>
+                          <TableCell align="right">{formatMoney(v.monto_a_pagar)}</TableCell>
+                          <TableCell align="right">{formatMoney(saldo)}</TableCell>
+                          <TableCell>
+                            {saldo <= 0 ? (
+                              <Chip size="small" color="success" variant="outlined" label="Pagada" />
+                            ) : v.tiene_mora ? (
+                              <Chip size="small" color="error" label="En mora" />
+                            ) : (
+                              <Chip size="small" color="warning" variant="outlined" label="Pendiente" />
+                            )}
+                          </TableCell>
+                          <TableCell align="right">
+                            <Tooltip title={v.numero_factura ? `Descargar ${v.numero_factura}` : "Emitir y descargar factura"}>
+                              <span>
+                                <IconButton
+                                  size="small"
+                                  color="primary"
+                                  onClick={async () => {
+                                    const result = await descargarFacturaVenta(v, cliente);
+                                    if (!result.ok) {
+                                      Swal.fire({
+                                        icon: "error",
+                                        title: "No se pudo generar la factura",
+                                        text: result.error,
+                                      });
+                                    } else if (!v.numero_factura) {
+                                      // La emisión refrescó la venta en el back;
+                                      // refrescamos en el front para mostrar el número.
+                                      await refetch();
+                                    }
+                                  }}
+                                  disabled={saving}
+                                >
+                                  <PictureAsPdfIcon fontSize="small" />
+                                </IconButton>
+                              </span>
+                            </Tooltip>
+                            <Tooltip title="Cancelar venta (devuelve stock)">
+                              <span>
+                                <IconButton
+                                  size="small"
+                                  color="error"
+                                  onClick={() => handleCancelarVenta(v)}
+                                  disabled={saving}
+                                >
+                                  <DeleteIcon fontSize="small" />
+                                </IconButton>
+                              </span>
+                            </Tooltip>
+                          </TableCell>
+                        </TableRow>
+                        {tieneCuotas && (
+                          <TableRow>
+                            <TableCell colSpan={8} sx={{ p: 0, borderBottom: expanded ? undefined : "none" }}>
+                              <Collapse in={expanded} timeout="auto" unmountOnExit>
+                                <Box sx={{ p: 2, bgcolor: "action.hover" }}>
+                                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
+                                    Plan: {v.numero_cuotas} cuotas · tasa{" "}
+                                    {(Number(v.tasa_interes_mensual) * 100).toFixed(2)}% mensual
+                                  </Typography>
+                                  <CuotasTable cuotas={v.cuotas} />
+                                </Box>
+                              </Collapse>
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </React.Fragment>
                     );
                   })
                 )}
@@ -843,51 +1103,15 @@ function ClienteDetalleContent() {
         </Paper>
       </Box>
 
-      <Dialog open={openEdit} onClose={() => setOpenEdit(false)} fullWidth maxWidth="sm">
+      <Dialog open={openEdit} onClose={() => setOpenEdit(false)} fullWidth maxWidth="md">
         <DialogTitle>Editar cliente</DialogTitle>
         <DialogContent>
-          <TextField
-            margin="dense"
-            label="Nombre completo"
-            name="nombre"
-            fullWidth
-            value={editForm.nombre}
-            onChange={(e) => setEditForm({ ...editForm, nombre: e.target.value })}
-          />
-          <TextField
-            margin="dense"
-            label="Documento"
-            name="documento"
-            fullWidth
-            value={editForm.documento}
-            onChange={(e) => setEditForm({ ...editForm, documento: e.target.value })}
-          />
-          <TextField
-            margin="dense"
-            label="Teléfono"
-            name="telefono"
-            fullWidth
-            value={editForm.telefono}
-            onChange={(e) => setEditForm({ ...editForm, telefono: e.target.value })}
-          />
-          <TextField
-            margin="dense"
-            label="Dirección"
-            name="direccion"
-            fullWidth
-            value={editForm.direccion}
-            onChange={(e) => setEditForm({ ...editForm, direccion: e.target.value })}
-          />
-          <TextField
-            margin="dense"
-            label="Cupo de crédito"
-            name="cupo_credito"
-            type="number"
-            fullWidth
-            value={editForm.cupo_credito}
-            onChange={(e) =>
-              setEditForm({ ...editForm, cupo_credito: e.target.value })
-            }
+          <ClienteFormFields
+            form={editForm}
+            setField={setEditField}
+            preview={editPreview}
+            previewLoading={editPreviewLoading}
+            referenciaOpcional
           />
         </DialogContent>
         <DialogActions>
@@ -971,19 +1195,25 @@ function ClienteDetalleContent() {
           />
 
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 2 }}>
+            <FormControl size="small" sx={{ minWidth: 180 }}>
+              <InputLabel id="cdet-cuotas-label">Número de cuotas</InputLabel>
+              <Select
+                labelId="cdet-cuotas-label"
+                label="Número de cuotas"
+                value={createVenta.numero_cuotas}
+                onChange={(e) =>
+                  setCreateVenta({ ...createVenta, numero_cuotas: Number(e.target.value) })
+                }
+              >
+                {[1, 3, 6, 9, 12].map((n) => (
+                  <MenuItem key={n} value={n}>
+                    {n} {n === 1 ? "cuota" : "cuotas"}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
             <TextField
-              margin="dense"
-              label="Abono inicial (opcional)"
-              type="number"
-              fullWidth
-              helperText="Puedes dejarlo en 0 y registrar abonos después."
-              value={createVenta.abono_inicial}
-              onChange={(e) =>
-                setCreateVenta({ ...createVenta, abono_inicial: e.target.value })
-              }
-            />
-            <TextField
-              margin="dense"
+              size="small"
               label="Fecha de la venta"
               type="date"
               fullWidth
@@ -992,6 +1222,25 @@ function ClienteDetalleContent() {
               onChange={(e) => setCreateVenta({ ...createVenta, fecha: e.target.value })}
             />
           </Stack>
+
+          <CuotasPlanPreview plan={planPreview} loading={planLoading} />
+
+          <TextField
+            margin="dense"
+            label="Abono inicial (opcional)"
+            type="number"
+            fullWidth
+            sx={{ mt: 2 }}
+            helperText={
+              planPreview
+                ? `Si pagas algo al firmar. El saldo restante se divide en ${planPreview.numero_cuotas} cuotas.`
+                : "Puedes dejarlo en 0 y registrar abonos después."
+            }
+            value={createVenta.abono_inicial}
+            onChange={(e) =>
+              setCreateVenta({ ...createVenta, abono_inicial: e.target.value })
+            }
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenVenta(false)}>Cancelar</Button>
