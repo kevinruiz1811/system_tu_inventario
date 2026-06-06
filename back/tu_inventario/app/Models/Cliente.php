@@ -16,6 +16,7 @@ class Cliente extends Model
         'direccion',
         'cupo_credito',
         'ingreso_base',
+        'obligaciones_mensuales',
         'referencia_nombre',
         'referencia_telefono',
         'referencia_relacion',
@@ -26,6 +27,7 @@ class Cliente extends Model
         return [
             'cupo_credito' => 'decimal:2',
             'ingreso_base' => 'decimal:2',
+            'obligaciones_mensuales' => 'decimal:2',
         ];
     }
 

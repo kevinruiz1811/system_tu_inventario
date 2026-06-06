@@ -49,19 +49,24 @@ final class DatabaseSeeder extends Seeder
     {
         $defaults = [
             [
-                'clave' => 'tasa_interes_mensual',
-                'valor' => '0.015',
-                'descripcion' => 'Tasa de interés mensual simple aplicada a las ventas a crédito (ej: 0.015 = 1.5% mensual).',
+                'clave' => 'tasa_interes_ea',
+                'valor' => '0.24',
+                'descripcion' => 'Tasa de financiación EFECTIVA ANUAL aplicada a las ventas a crédito (ej: 0.24 = 24% E.A.). Debe estar por debajo del techo de usura.',
             ],
             [
-                'clave' => 'tasa_mora_mensual',
-                'valor' => '0.025',
-                'descripcion' => 'Tasa de interés de mora mensual aplicada al saldo de cuotas vencidas (ej: 0.025 = 2.5% mensual).',
+                'clave' => 'tasa_mora_ea',
+                'valor' => '0.2879',
+                'descripcion' => 'Tasa de mora EFECTIVA ANUAL sobre el saldo de cuotas vencidas. Se capa automáticamente al techo de usura.',
+            ],
+            [
+                'clave' => 'tasa_usura_ea',
+                'valor' => '0.2879',
+                'descripcion' => 'Techo legal de usura (E.A.) para crédito de consumo y ordinario. Certificado mensual por la Superfinanciera — actualizar cada mes.',
             ],
             [
                 'clave' => 'cupo_porcentaje_ingreso',
-                'valor' => '0.25',
-                'descripcion' => 'Porcentaje del ingreso base usado para calcular la cuota mensual máxima de un cliente.',
+                'valor' => '0.30',
+                'descripcion' => 'Porcentaje del ingreso base destinado a la cuota mensual máxima (capacidad de pago). Recomendado 30%, máximo legal 40%.',
             ],
             [
                 'clave' => 'cupo_numero_cuotas_max',

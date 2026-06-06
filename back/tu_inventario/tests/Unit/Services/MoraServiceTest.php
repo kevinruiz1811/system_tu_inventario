@@ -55,17 +55,27 @@ final class MoraServiceTest extends TestCase
         $this->assertFalse($this->mora->clienteEnMora($cliente->id));
     }
 
-    public function test_interes_de_mora_se_calcula_sobre_el_saldo_y_los_dias(): void
+    public function test_interes_de_mora_efectivo_sobre_saldo_y_dias(): void
     {
-        // Cuota vencida hace exactamente 30 días, saldo 100k, tasa mora 2.5%/mes.
-        // Esperado: 100_000 × 0.025 × (30/30) = 2_500.
+        // Cuota vencida hace 30 días, saldo 100k, mora 28,79% E.A. (tope usura).
+        // Interés efectivo: 100_000 × [(1 + 0,2879)^(30/365) − 1] ≈ $2.101.
         [, , $cuota] = $this->crearVentaConCuota(
             fechaVencimiento: Carbon::now()->subDays(30)->format('Y-m-d'),
             montoTotal: 100_000,
             montoPagado: 0,
         );
-        $interes = $this->mora->interesCuota($cuota, 0.025);
-        $this->assertEqualsWithDelta(2_500, $interes, 1.0);
+        $esperado = 100_000 * ((1 + 0.2879) ** (30 / 365) - 1);
+        $interes = $this->mora->interesCuota($cuota, 0.2879);
+        $this->assertEqualsWithDelta($esperado, $interes, 5.0);
+    }
+
+    public function test_la_mora_se_capa_al_techo_de_usura(): void
+    {
+        // Si configuran mora por encima de la usura, debe capar a la usura.
+        \App\Models\Configuracion::query()->updateOrCreate(['clave' => 'tasa_mora_ea'], ['valor' => '0.90']);
+        \App\Models\Configuracion::query()->updateOrCreate(['clave' => 'tasa_usura_ea'], ['valor' => '0.2879']);
+        $mora = new MoraService(new ConfiguracionService());
+        $this->assertEqualsWithDelta(0.2879, $mora->tasaMoraEa(), 1e-9);
     }
 
     public function test_cuota_no_vencida_no_genera_mora(): void

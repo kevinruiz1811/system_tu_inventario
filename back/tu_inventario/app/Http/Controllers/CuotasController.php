@@ -37,12 +37,13 @@ final class CuotasController extends Controller
         $capital = (float) $data['capital'];
         $numeroCuotas = (int) ($data['numero_cuotas'] ?? $numeroCuotasMax);
         $fechaInicio = isset($data['fecha']) ? Carbon::parse($data['fecha']) : Carbon::now();
-        $tasa = $this->financiamiento->tasaConfigurada();
+        $tasaEa = $this->financiamiento->tasaEaConfigurada();
+        $tasaMensual = $this->financiamiento->eaAMensual($tasaEa);
 
         try {
             $plan = $this->financiamiento->calcularPlan(
                 capital: $capital,
-                tasaMensual: $tasa,
+                tasaMensual: $tasaMensual,
                 numeroCuotas: $numeroCuotas,
                 fechaInicio: $fechaInicio,
             );
@@ -58,7 +59,8 @@ final class CuotasController extends Controller
 
         return response()->json([
             'capital' => round($capital, 2),
-            'tasa_interes_mensual' => $tasa,
+            'tasa_interes_ea' => $tasaEa,
+            'tasa_interes_mensual' => $tasaMensual,
             'numero_cuotas' => $numeroCuotas,
             'numero_cuotas_max' => $numeroCuotasMax,
             'monto_interes_total' => $interesTotal,

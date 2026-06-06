@@ -8,37 +8,48 @@ use App\DTOs\CalculoCupoResult;
 use InvalidArgumentException;
 
 /**
- * Calcula el cupo preaprobado de un cliente a partir de su ingreso base.
+ * Calcula el cupo preaprobado de un cliente por CAPACIDAD DE PAGO.
  *
- * Modelo de negocio (acordado con producto):
- *   cuota_maxima_mensual = ingreso_base × cupo_porcentaje_ingreso   (default 25%)
- *   cupo_total           = cuota_maxima_mensual × numero_cuotas     (default 12)
+ * Modelo financieramente correcto:
+ *   1) Cuota máxima mensual que el cliente puede asumir:
+ *          cuota_max = ingreso_base × porcentaje − obligaciones_mensuales
+ *      (el porcentaje recomendado/legal en Colombia es 30-40% del ingreso).
  *
- * Los parámetros (porcentaje y cuotas máximas) viven en `configuracion`
- * para que el admin los pueda ajustar sin tocar código.
+ *   2) El cupo es el VALOR PRESENTE de esa cuota a la tasa de financiación,
+ *      es decir, cuánto capital se puede prestar hoy de modo que la cuota
+ *      mensual resultante no supere cuota_max:
+ *          cupo = cuota_max × (1 − (1 + i)^−n) / i
+ *      donde i = tasa efectiva mensual y n = número de cuotas.
+ *
+ * (La deuda que el cliente ya tiene CON la tienda se resta aparte, donde se
+ *  conoce el cliente — este servicio calcula el cupo bruto por capacidad.)
  */
 final class CupoService
 {
     public function __construct(
         private readonly ConfiguracionService $configuracion,
+        private readonly FinanciamientoService $financiamiento,
     ) {}
 
     /**
-     * @throws InvalidArgumentException si $ingresoBase no es positivo o
-     *         $numeroCuotas está fuera del rango permitido por la configuración.
+     * @throws InvalidArgumentException si los argumentos o la configuración son inválidos.
      */
-    public function calcular(float $ingresoBase, ?int $numeroCuotas = null): CalculoCupoResult
-    {
+    public function calcular(
+        float $ingresoBase,
+        float $obligacionesMensuales = 0.0,
+        ?int $numeroCuotas = null,
+    ): CalculoCupoResult {
         if ($ingresoBase <= 0) {
             throw new InvalidArgumentException('El ingreso base debe ser mayor que cero.');
         }
+        if ($obligacionesMensuales < 0) {
+            throw new InvalidArgumentException('Las obligaciones mensuales no pueden ser negativas.');
+        }
 
-        $porcentaje = $this->configuracion->getFloat('cupo_porcentaje_ingreso', 0.25);
+        $porcentaje = $this->configuracion->getFloat('cupo_porcentaje_ingreso', 0.30);
         $numeroCuotasMax = $this->configuracion->getInt('cupo_numero_cuotas_max', 12);
 
         if ($porcentaje <= 0 || $porcentaje > 1) {
-            // Sanity check: el porcentaje debe estar entre (0, 1].
-            // Si la config está corrupta, fallar limpio y no producir cupos absurdos.
             throw new InvalidArgumentException(
                 "La configuración 'cupo_porcentaje_ingreso' es inválida ({$porcentaje})."
             );
@@ -50,21 +61,43 @@ final class CupoService
         }
 
         $cuotas = $numeroCuotas ?? $numeroCuotasMax;
-
         if ($cuotas < 1 || $cuotas > $numeroCuotasMax) {
             throw new InvalidArgumentException(
                 "El número de cuotas debe estar entre 1 y {$numeroCuotasMax}."
             );
         }
 
-        $cuotaMaxima = round($ingresoBase * $porcentaje, 2);
-        $cupoTotal = round($cuotaMaxima * $cuotas, 2);
+        // 1) Capacidad de pago mensual.
+        $cuotaMaxima = round($ingresoBase * $porcentaje - $obligacionesMensuales, 2);
+        if ($cuotaMaxima <= 0) {
+            // El cliente no tiene capacidad de pago: cupo = 0.
+            return new CalculoCupoResult(
+                ingresoBase: $ingresoBase,
+                obligacionesMensuales: $obligacionesMensuales,
+                cuotaMaxima: 0.0,
+                cupoTotal: 0.0,
+                porcentajeAplicado: $porcentaje,
+                tasaEa: $this->financiamiento->tasaEaConfigurada(),
+                numeroCuotas: $cuotas,
+                numeroCuotasMax: $numeroCuotasMax,
+            );
+        }
+
+        // 2) Valor presente de la cuota máxima a la tasa de financiación.
+        $tasaEa = $this->financiamiento->tasaEaConfigurada();
+        $i = $this->financiamiento->eaAMensual($tasaEa);
+
+        $cupoTotal = $i > 0
+            ? round($cuotaMaxima * (1.0 - (1.0 + $i) ** (-$cuotas)) / $i, 2)
+            : round($cuotaMaxima * $cuotas, 2); // tasa 0 → suma simple
 
         return new CalculoCupoResult(
             ingresoBase: $ingresoBase,
+            obligacionesMensuales: $obligacionesMensuales,
             cuotaMaxima: $cuotaMaxima,
             cupoTotal: $cupoTotal,
             porcentajeAplicado: $porcentaje,
+            tasaEa: $tasaEa,
             numeroCuotas: $cuotas,
             numeroCuotasMax: $numeroCuotasMax,
         );

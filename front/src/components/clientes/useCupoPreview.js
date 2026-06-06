@@ -21,7 +21,7 @@ import { api } from "../../utils/api";
  *   loading: boolean
  * }}
  */
-export function useCupoPreview(ingresoBase) {
+export function useCupoPreview(ingresoBase, obligacionesMensuales = 0) {
   const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -32,11 +32,15 @@ export function useCupoPreview(ingresoBase) {
       setLoading(false);
       return;
     }
+    const oblig = Number(obligacionesMensuales) || 0;
     setLoading(true);
     let cancelled = false;
     const handle = setTimeout(async () => {
       try {
-        const result = await api.post("/cupo/calcular", { ingreso_base: n });
+        const result = await api.post("/cupo/calcular", {
+          ingreso_base: n,
+          obligaciones_mensuales: oblig,
+        });
         if (!cancelled) setPreview(result);
       } catch {
         if (!cancelled) setPreview(null);
@@ -48,7 +52,7 @@ export function useCupoPreview(ingresoBase) {
       cancelled = true;
       clearTimeout(handle);
     };
-  }, [ingresoBase]);
+  }, [ingresoBase, obligacionesMensuales]);
 
   return { preview, loading };
 }

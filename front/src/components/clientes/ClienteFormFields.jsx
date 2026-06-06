@@ -100,7 +100,19 @@ export default function ClienteFormFields({
           inputProps={{ min: 0, step: "1" }}
           value={form.ingreso_base ?? ""}
           onChange={(e) => setField("ingreso_base", e.target.value)}
-          helperText="Lo que el cliente reporta ganar al mes. Se usa para calcular el cupo preaprobado."
+          helperText="Lo que el cliente reporta ganar al mes (salario base). Define su capacidad de pago."
+          size="small"
+        />
+
+        <TextField
+          label="Obligaciones mensuales (otras deudas)"
+          name="obligaciones_mensuales"
+          type="number"
+          fullWidth
+          inputProps={{ min: 0, step: "1" }}
+          value={form.obligaciones_mensuales ?? ""}
+          onChange={(e) => setField("obligaciones_mensuales", e.target.value)}
+          helperText="Cuánto paga al mes en otras deudas. Se resta de su capacidad de pago."
           size="small"
         />
 
@@ -148,8 +160,12 @@ export default function ClienteFormFields({
               display="block"
               sx={{ mt: 1 }}
             >
-              {(preview.porcentaje_aplicado * 100).toFixed(0)}% del ingreso ×{" "}
-              {preview.numero_cuotas} cuotas
+              Capacidad de pago = {(preview.porcentaje_aplicado * 100).toFixed(0)}% del ingreso
+              {Number(preview.obligaciones_mensuales) > 0
+                ? ` − ${formatMoney(preview.obligaciones_mensuales)} de obligaciones`
+                : ""}
+              . Cupo = valor presente a {(preview.tasa_ea * 100).toFixed(2)}% E.A. ×{" "}
+              {preview.numero_cuotas} cuotas.
             </Typography>
           </Paper>
         )}

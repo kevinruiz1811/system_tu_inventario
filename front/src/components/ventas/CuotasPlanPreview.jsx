@@ -64,10 +64,10 @@ export default function CuotasPlanPreview({ plan, loading }) {
         </Box>
         <Box>
           <Typography variant="caption" color="text.secondary" display="block">
-            Tasa mensual
+            Tasa (E.A.)
           </Typography>
           <Typography variant="body2" fontWeight={700}>
-            {(Number(plan.tasa_interes_mensual) * 100).toFixed(2)}%
+            {(Number(plan.tasa_interes_ea) * 100).toFixed(2)}%
           </Typography>
         </Box>
         <Box>

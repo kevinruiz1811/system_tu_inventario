@@ -50,10 +50,10 @@ final class FinanciamientoServiceTest extends TestCase
         $this->assertSame('2027-01-15', $plan[11]->fechaVencimiento);
     }
 
-    public function test_la_suma_de_las_cuotas_iguala_capital_mas_interes_exacto(): void
+    public function test_amortizacion_francesa_capital_suma_exacto_y_cuota_fija(): void
     {
         $capital = 1_234_567.89;
-        $tasa = 0.0175;
+        $tasa = 0.0175; // efectiva mensual
         $meses = 18;
 
         $plan = $this->service->calcularPlan(
@@ -67,14 +67,24 @@ final class FinanciamientoServiceTest extends TestCase
         $sumaInteres = array_sum(array_map(fn ($c) => $c->montoInteres, $plan));
         $sumaTotal = array_sum(array_map(fn ($c) => $c->montoTotal, $plan));
 
-        // El centavo residual debe quedar absorbido en la última cuota;
-        // ninguna parte de la deuda debe perderse por redondeo.
-        $this->assertEqualsWithDelta($capital, $sumaCapital, 0.001);
+        // 1) El capital se salda exactamente (sin perder pesos por redondeo).
+        $this->assertEqualsWithDelta($capital, $sumaCapital, 0.01);
+        $this->assertEqualsWithDelta($sumaCapital + $sumaInteres, $sumaTotal, 0.01);
 
-        $interesEsperado = round($capital * $tasa * $meses, 2);
-        $this->assertEqualsWithDelta($interesEsperado, $sumaInteres, 0.001);
+        // 2) Cuota fija: todas las cuotas (salvo la última, que ajusta) son iguales.
+        $cuotaPrimera = $plan[0]->montoTotal;
+        for ($i = 0; $i < $meses - 1; $i++) {
+            $this->assertEqualsWithDelta($cuotaPrimera, $plan[$i]->montoTotal, 0.02);
+        }
 
-        $this->assertEqualsWithDelta($capital + $interesEsperado, $sumaTotal, 0.001);
+        // 3) El interés DECRECE cuota a cuota (lo propio de la amortización sobre saldo).
+        $this->assertGreaterThan($plan[$meses - 1]->montoInteres, $plan[0]->montoInteres);
+
+        // 4) El interés total francés es MENOR que el interés simple flat (capital·i·n),
+        //    porque se cobra sobre el saldo decreciente, no sobre el capital completo.
+        $interesFlat = $capital * $tasa * $meses;
+        $this->assertLessThan($interesFlat, $sumaInteres);
+        $this->assertGreaterThan(0, $sumaInteres);
     }
 
     public function test_maneja_fin_de_mes_sin_overflow(): void

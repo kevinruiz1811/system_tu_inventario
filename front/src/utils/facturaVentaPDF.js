@@ -162,9 +162,9 @@ export function generarFacturaVentaPDF(venta, cliente) {
     ...(interes > 0
       ? [
           [
-            `Interés (${venta.numero_cuotas || 0} cuotas × ${(
-              Number(venta.tasa_interes_mensual) * 100
-            ).toFixed(2)}% mensual)`,
+            `Interés (${venta.numero_cuotas || 0} cuotas · ${(
+              Number(venta.tasa_interes_ea) * 100
+            ).toFixed(2)}% E.A.)`,
             formatMoney(interes),
           ],
         ]

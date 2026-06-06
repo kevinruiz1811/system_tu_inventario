@@ -34,6 +34,7 @@ final class ClienteController extends Controller
             'direccion' => 'nullable|string|max:255',
             'cupo_credito' => 'required|numeric|min:0',
             'ingreso_base' => 'required|numeric|min:0.01',
+            'obligaciones_mensuales' => 'nullable|numeric|min:0',
             // Persona de referencia: requerida al crear según el requerimiento.
             'referencia_nombre' => 'required|string|max:255',
             'referencia_telefono' => 'nullable|string|max:50',
@@ -65,6 +66,7 @@ final class ClienteController extends Controller
             'direccion' => 'nullable|string|max:255',
             'cupo_credito' => 'required|numeric|min:0',
             'ingreso_base' => 'nullable|numeric|min:0.01',
+            'obligaciones_mensuales' => 'nullable|numeric|min:0',
             'referencia_nombre' => 'nullable|string|max:255',
             'referencia_telefono' => 'nullable|string|max:50',
             'referencia_relacion' => "nullable|string|in:{$relacionesIn}",

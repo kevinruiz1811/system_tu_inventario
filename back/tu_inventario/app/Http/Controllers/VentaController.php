@@ -82,15 +82,35 @@ final class VentaController extends Controller
             return $this->error422('El valor total debe ser mayor que cero.', ['valor_total']);
         }
 
-        // Snapshot de la tasa para esta venta. Si cambia la config después,
+        // Snapshot de la tasa (E.A.) para esta venta. Si cambia la config después,
         // esta venta conserva la tasa con la que se firmó.
-        $tasaSnapshot = $this->financiamiento->tasaConfigurada();
+        $tasaEa = $this->financiamiento->tasaEaConfigurada();
 
-        // Validamos abono inicial contra el TOTAL A PAGAR (capital + interés),
-        // no solo el capital, porque ya conocemos toda la deuda final.
-        $interesEstimado = round($capital * $tasaSnapshot * $numeroCuotas, 2);
-        $totalAPagar = round($capital + $interesEstimado, 2);
+        // Guardarail legal: la tasa nunca puede superar el techo de usura vigente.
+        if (!$this->financiamiento->respetaUsura($tasaEa)) {
+            $usura = $this->financiamiento->tasaUsuraEa();
+            return $this->error422(
+                'La tasa de financiación configurada (' . round($tasaEa * 100, 2) . '% E.A.) supera el '
+                . 'techo legal de usura (' . round($usura * 100, 2) . '% E.A.). Ajusta la tasa en Configuración.',
+                ['tasa'],
+            );
+        }
 
+        $tasaMensual = $this->financiamiento->eaAMensual($tasaEa);
+        $fechaInicio = Carbon::parse($data['fecha']);
+
+        // Plan francés (cuota fija). Se calcula una sola vez y se reutiliza dentro
+        // de la transacción para evitar recomputar.
+        $plan = $this->financiamiento->calcularPlan(
+            capital: $capital,
+            tasaMensual: $tasaMensual,
+            numeroCuotas: $numeroCuotas,
+            fechaInicio: $fechaInicio,
+        );
+        $interesTotal = round(array_sum(array_map(fn ($c) => $c->montoInteres, $plan)), 2);
+        $totalAPagar = round(array_sum(array_map(fn ($c) => $c->montoTotal, $plan)), 2);
+
+        // Validamos abono inicial contra el TOTAL A PAGAR (capital + interés).
         $abonoInicial = (float) ($data['abono_inicial'] ?? 0);
         if ($abonoInicial > $totalAPagar) {
             return $this->error422(
@@ -112,11 +132,10 @@ final class VentaController extends Controller
 
         $descripcion = $this->derivarDescripcion($data['descripcion'] ?? null, $items);
         $userId = $request->user()?->id;
-        $fechaInicio = Carbon::parse($data['fecha']);
 
         $venta = DB::transaction(function () use (
-            $data, $items, $tieneItems, $capital, $abonoInicial,
-            $descripcion, $userId, $numeroCuotas, $tasaSnapshot, $fechaInicio,
+            $data, $items, $tieneItems, $capital, $abonoInicial, $descripcion,
+            $userId, $numeroCuotas, $tasaEa, $tasaMensual, $plan, $interesTotal,
         ): Venta {
             $venta = Venta::create([
                 'cliente_id' => $data['cliente_id'],
@@ -125,23 +144,15 @@ final class VentaController extends Controller
                 'valor_total' => $capital,
                 'fecha' => $data['fecha'],
                 'numero_cuotas' => $numeroCuotas,
-                'tasa_interes_mensual' => $tasaSnapshot,
-                'monto_interes_total' => 0, // se llena después de crear cuotas
+                'tasa_interes_ea' => $tasaEa,
+                'tasa_interes_mensual' => $tasaMensual,
+                'monto_interes_total' => $interesTotal,
             ]);
 
             if ($tieneItems) {
                 $this->crearItemsYDescontarStock($venta, $items);
             }
 
-            // Generar plan + crear cuotas
-            $plan = $this->financiamiento->calcularPlan(
-                capital: $capital,
-                tasaMensual: $tasaSnapshot,
-                numeroCuotas: $numeroCuotas,
-                fechaInicio: $fechaInicio,
-            );
-
-            $interesAcumulado = 0.0;
             foreach ($plan as $planCuota) {
                 Cuota::create([
                     'venta_id' => $venta->id,
@@ -151,11 +162,7 @@ final class VentaController extends Controller
                     'monto_interes' => $planCuota->montoInteres,
                     'monto_total' => $planCuota->montoTotal,
                 ]);
-                $interesAcumulado += $planCuota->montoInteres;
             }
-
-            $venta->monto_interes_total = round($interesAcumulado, 2);
-            $venta->save();
 
             // Abono inicial: persistir + aplicar FIFO
             if ($abonoInicial > 0) {

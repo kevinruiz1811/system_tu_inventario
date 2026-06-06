@@ -850,7 +850,7 @@ const VentasGestion = () => {
                 {viewVenta.numero_cuotas && (
                   <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
                     ({viewVenta.numero_cuotas} cuotas · tasa{" "}
-                    {(Number(viewVenta.tasa_interes_mensual) * 100).toFixed(2)}% mensual)
+                    {(Number(viewVenta.tasa_interes_ea) * 100).toFixed(2)}% E.A.)
                   </Typography>
                 )}
               </Typography>

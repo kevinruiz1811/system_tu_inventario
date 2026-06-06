@@ -118,6 +118,8 @@ export function normalizeVenta(v) {
     // Fase 3
     cuotas,
     numero_cuotas: v.numero_cuotas ?? null,
+    tasa_interes_ea:
+      v.tasa_interes_ea != null ? Number(v.tasa_interes_ea) : null,
     tasa_interes_mensual:
       v.tasa_interes_mensual != null ? Number(v.tasa_interes_mensual) : null,
     monto_interes_total: montoInteresTotal,

@@ -17,16 +17,20 @@ use RuntimeException;
 /**
  * Toda la matemática de financiamiento del sistema:
  *
- *   1. calcularPlan: genera el blueprint de cuotas para un capital + tasa + meses.
+ *   1. calcularPlan: plan de cuotas por AMORTIZACIÓN FRANCESA (cuota fija, interés
+ *      sobre el saldo decreciente). Es el método estándar y legalmente transparente
+ *      en Colombia.
  *   2. aplicarAbono: distribuye un abono entre las cuotas pendientes (FIFO).
  *   3. recalcularEstados: actualiza el estado de cada cuota según fecha actual.
  *
- * Reglas de negocio:
- *   - Interés simple: interes_total = capital × tasa × meses
- *   - Cuotas iguales: capital y interés se reparten por igual entre cuotas.
- *   - La última cuota absorbe el centavo residual para que sum(cuotas) == total exacto.
- *   - FIFO: un abono salda primero la cuota más antigua sin pagar.
- *   - Una cuota parcial cuyo vencimiento ya pasó se considera ATRASADA.
+ * Las tasas se manejan en EFECTIVA ANUAL (E.A.) — la unidad legal en Colombia — y
+ * se convierten a efectiva mensual para el cálculo:  i_mes = (1 + EA)^(1/12) − 1.
+ *
+ * Amortización francesa:
+ *   cuota = P · i·(1+i)^n / ((1+i)^n − 1)
+ *   por mes:  interés = saldo · i ;  abono_capital = cuota − interés ;  saldo −= abono_capital
+ *
+ * La última cuota ajusta para saldar exactamente el capital (sin drift de redondeo).
  *
  * Tolerancia de comparación: self::EPSILON evita falsos negativos por error de
  * punto flotante al sumar/restar decimales redondeados.
@@ -39,6 +43,43 @@ final class FinanciamientoService
     public function __construct(
         private readonly ConfiguracionService $configuracion,
     ) {}
+
+    // ───────────────────────── Tasas (E.A. ⇄ mensual) ─────────────────────────
+
+    /** Tasa de financiación configurada, en efectiva anual. */
+    public function tasaEaConfigurada(): float
+    {
+        return $this->configuracion->getFloat('tasa_interes_ea', 0.24);
+    }
+
+    /** Techo legal de usura vigente, en efectiva anual. */
+    public function tasaUsuraEa(): float
+    {
+        return $this->configuracion->getFloat('tasa_usura_ea', 0.2879);
+    }
+
+    /** Convierte una tasa efectiva anual a efectiva mensual. */
+    public function eaAMensual(float $ea): float
+    {
+        if ($ea <= 0) {
+            return 0.0;
+        }
+        return ($ea + 1.0) ** (1.0 / 12.0) - 1.0;
+    }
+
+    /** Tasa de financiación configurada, ya convertida a efectiva mensual. */
+    public function tasaMensualConfigurada(): float
+    {
+        return $this->eaAMensual($this->tasaEaConfigurada());
+    }
+
+    /**
+     * ¿La tasa E.A. dada respeta el techo de usura? (con tolerancia mínima).
+     */
+    public function respetaUsura(float $ea): bool
+    {
+        return $ea <= $this->tasaUsuraEa() + 1e-9;
+    }
 
     /**
      * Construye el plan de pagos para una venta a crédito.
@@ -63,31 +104,34 @@ final class FinanciamientoService
             throw new InvalidArgumentException("El número de cuotas debe ser >= 1 (recibido: {$numeroCuotas}).");
         }
 
-        $interesTotal = round($capital * $tasaMensual * $numeroCuotas, 2);
+        // Caso tasa 0: cuotas iguales de puro capital (la última absorbe el residual).
+        if ($tasaMensual <= 0.0) {
+            return $this->planSinInteres($capital, $numeroCuotas, $fechaInicio);
+        }
 
-        $capitalPorCuota = round($capital / $numeroCuotas, 2);
-        $interesPorCuota = $numeroCuotas > 0 ? round($interesTotal / $numeroCuotas, 2) : 0.0;
+        // Cuota fija (sistema francés):  P · i·(1+i)^n / ((1+i)^n − 1)
+        $factor = (1.0 + $tasaMensual) ** $numeroCuotas;
+        $cuotaFija = round($capital * ($tasaMensual * $factor) / ($factor - 1.0), 2);
 
         $plan = [];
-        $capitalAcumulado = 0.0;
-        $interesAcumulado = 0.0;
+        $saldo = $capital;
 
         for ($i = 1; $i <= $numeroCuotas; $i++) {
             $esUltima = $i === $numeroCuotas;
 
+            // Interés del mes = saldo pendiente × tasa mensual efectiva.
+            $interes = round($saldo * $tasaMensual, 2);
+
             if ($esUltima) {
-                // La última cuota absorbe el residual para que la suma exacta
-                // coincida con (capital + interes_total) sin drift de redondeo.
-                $cap = round($capital - $capitalAcumulado, 2);
-                $int = round($interesTotal - $interesAcumulado, 2);
+                // La última cuota salda exactamente el capital restante.
+                $cap = round($saldo, 2);
+                $total = round($cap + $interes, 2);
             } else {
-                $cap = $capitalPorCuota;
-                $int = $interesPorCuota;
-                $capitalAcumulado = round($capitalAcumulado + $cap, 2);
-                $interesAcumulado = round($interesAcumulado + $int, 2);
+                $cap = round($cuotaFija - $interes, 2);
+                $total = round($cap + $interes, 2); // == cuotaFija salvo redondeo
             }
 
-            $total = round($cap + $int, 2);
+            $saldo = round($saldo - $cap, 2);
 
             $vencimiento = $fechaInicio->copy()->addMonthsNoOverflow($i);
 
@@ -95,8 +139,38 @@ final class FinanciamientoService
                 numero: $i,
                 fechaVencimiento: $vencimiento->format('Y-m-d'),
                 montoCapital: $cap,
-                montoInteres: $int,
+                montoInteres: $interes,
                 montoTotal: $total,
+            );
+        }
+
+        return $plan;
+    }
+
+    /**
+     * Plan sin interés: capital repartido en cuotas iguales, última absorbe residual.
+     *
+     * @return list<PlanCuota>
+     */
+    private function planSinInteres(float $capital, int $numeroCuotas, Carbon $fechaInicio): array
+    {
+        $capitalPorCuota = round($capital / $numeroCuotas, 2);
+        $plan = [];
+        $acumulado = 0.0;
+
+        for ($i = 1; $i <= $numeroCuotas; $i++) {
+            $cap = ($i === $numeroCuotas)
+                ? round($capital - $acumulado, 2)
+                : $capitalPorCuota;
+            $acumulado = round($acumulado + $cap, 2);
+
+            $vencimiento = $fechaInicio->copy()->addMonthsNoOverflow($i);
+            $plan[] = new PlanCuota(
+                numero: $i,
+                fechaVencimiento: $vencimiento->format('Y-m-d'),
+                montoCapital: $cap,
+                montoInteres: 0.0,
+                montoTotal: $cap,
             );
         }
 
@@ -212,11 +286,4 @@ final class FinanciamientoService
         $cuota->estado = $vencida ? Cuota::ESTADO_ATRASADA : Cuota::ESTADO_PENDIENTE;
     }
 
-    /**
-     * Lee la tasa actual desde configuración. Útil para hacer snapshot al crear venta.
-     */
-    public function tasaConfigurada(): float
-    {
-        return $this->configuracion->getFloat('tasa_interes_mensual', 0.015);
-    }
 }

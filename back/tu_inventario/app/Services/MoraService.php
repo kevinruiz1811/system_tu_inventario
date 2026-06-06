@@ -16,11 +16,12 @@ use Illuminate\Support\Facades\DB;
  *   - su fecha de vencimiento ya pasó (fecha_vencimiento < hoy), y
  *   - aún tiene saldo (monto_pagado < monto_total).
  *
- * Interés de mora (cálculo "a hoy", no persistido):
- *   interes_mora = saldo_cuota × tasa_mora_mensual × (días_en_mora / 30)
+ * Interés de mora (cálculo "a hoy", no persistido), con tasa EFECTIVA ANUAL:
+ *   interes_mora = saldo_cuota × [ (1 + tasa_mora_ea)^(días_en_mora / 365) − 1 ]
  *
+ * La tasa de mora se capa al techo de usura: legalmente NO puede superarlo.
  * Se calcula en vivo (no se almacena) para que siempre refleje la fecha actual
- * sin necesidad de un job nocturno. La tasa de mora vive en `configuracion`.
+ * sin necesidad de un job nocturno. Las tasas viven en `configuracion`.
  */
 final class MoraService
 {
@@ -31,9 +32,15 @@ final class MoraService
         private readonly ConfiguracionService $configuracion,
     ) {}
 
-    public function tasaMora(): float
+    /**
+     * Tasa de mora vigente en efectiva anual, capada al techo de usura
+     * (la mora nunca puede cobrarse por encima de la usura).
+     */
+    public function tasaMoraEa(): float
     {
-        return $this->configuracion->getFloat('tasa_mora_mensual', 0.025);
+        $mora = $this->configuracion->getFloat('tasa_mora_ea', 0.2879);
+        $usura = $this->configuracion->getFloat('tasa_usura_ea', 0.2879);
+        return min($mora, $usura);
     }
 
     /**
@@ -61,9 +68,9 @@ final class MoraService
     /**
      * Interés de mora de UNA cuota, calculado a hoy. 0 si la cuota no está vencida o ya está paga.
      */
-    public function interesCuota(Cuota $cuota, ?float $tasa = null, ?Carbon $hoy = null): float
+    public function interesCuota(Cuota $cuota, ?float $tasaEa = null, ?Carbon $hoy = null): float
     {
-        $tasa ??= $this->tasaMora();
+        $tasaEa ??= $this->tasaMoraEa();
         $hoy ??= Carbon::now();
 
         $saldo = (float) $cuota->monto_total - (float) $cuota->monto_pagado;
@@ -78,7 +85,9 @@ final class MoraService
 
         // Días enteros de atraso (coherente con diasMoraCuota, que también trunca).
         $dias = (int) $vencimiento->diffInDays($hoy);
-        return round($saldo * $tasa * ($dias / 30), 2);
+        // Interés efectivo: capitaliza la tasa anual por los días transcurridos.
+        $factor = (1.0 + $tasaEa) ** ($dias / 365.0) - 1.0;
+        return round($saldo * $factor, 2);
     }
 
     /**
@@ -103,11 +112,11 @@ final class MoraService
      */
     public function interesVenta(Venta $venta): float
     {
-        $tasa = $this->tasaMora();
+        $tasaEa = $this->tasaMoraEa();
         $hoy = Carbon::now();
         $total = 0.0;
         foreach ($venta->cuotas as $cuota) {
-            $total += $this->interesCuota($cuota, $tasa, $hoy);
+            $total += $this->interesCuota($cuota, $tasaEa, $hoy);
         }
         return round($total, 2);
     }

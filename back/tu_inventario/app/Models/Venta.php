@@ -32,6 +32,7 @@ class Venta extends Model
         'valor_total',
         'fecha',
         'numero_cuotas',
+        'tasa_interes_ea',
         'tasa_interes_mensual',
         'monto_interes_total',
     ];
@@ -55,6 +56,7 @@ class Venta extends Model
             'valor_total' => 'decimal:2',
             'fecha' => 'date:Y-m-d',
             'numero_cuotas' => 'integer',
+            'tasa_interes_ea' => 'decimal:4',
             'tasa_interes_mensual' => 'decimal:4',
             'monto_interes_total' => 'decimal:2',
         ];

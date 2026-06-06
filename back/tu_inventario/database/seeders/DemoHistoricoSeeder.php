@@ -119,10 +119,22 @@ final class DemoHistoricoSeeder extends Seeder
             ['Sebastián Quintero', '1098123465', 'Cra 11 #6-2',      '3006789000', 'Patricia Quintero','3007890123','Familiar', 2_300_000],
         ];
 
+        $tasaEa = $this->financiamiento->tasaEaConfigurada();
+        $i = $this->financiamiento->eaAMensual($tasaEa);
+        $n = 12;
+
         $clientes = [];
-        foreach ($defs as $d) {
-            // Cupo = 25% × ingreso × 12 (la regla del CupoService)
-            $cupo = (int) ($d[7] * 0.25 * 12);
+        foreach ($defs as $idx => $d) {
+            $ingreso = (float) $d[7];
+            // Algunos clientes tienen obligaciones existentes (para demostrar el efecto en el cupo).
+            $obligaciones = ($idx % 3 === 0) ? round($ingreso * 0.12, 2) : 0.0;
+
+            // Cupo por capacidad de pago + valor presente (mismo modelo que CupoService).
+            $cuotaMax = max(0, $ingreso * 0.30 - $obligaciones);
+            $cupo = $i > 0
+                ? round($cuotaMax * (1 - (1 + $i) ** (-$n)) / $i, 2)
+                : round($cuotaMax * $n, 2);
+
             $clientes[] = Cliente::create([
                 'nombre' => $d[0],
                 'documento' => self::PREFIJO_DOC . $d[1],
@@ -131,7 +143,8 @@ final class DemoHistoricoSeeder extends Seeder
                 'referencia_nombre' => $d[4],
                 'referencia_telefono' => $d[5],
                 'referencia_relacion' => $d[6],
-                'ingreso_base' => $d[7],
+                'ingreso_base' => $ingreso,
+                'obligaciones_mensuales' => $obligaciones,
                 'cupo_credito' => $cupo,
             ]);
         }
@@ -217,14 +230,23 @@ final class DemoHistoricoSeeder extends Seeder
         string $patronPago,
     ): void {
         $capital = (float) $producto->precio * $cantidad;
-        $tasaSnapshot = $this->financiamiento->tasaConfigurada();
-        $interesTotal = round($capital * $tasaSnapshot * $numeroCuotas, 2);
+        $tasaEa = $this->financiamiento->tasaEaConfigurada();
+        $tasaMensual = $this->financiamiento->eaAMensual($tasaEa);
         $fechaCarbon = Carbon::parse($fechaVenta);
         $hoy = Carbon::parse('2026-06-02');
 
+        // Plan francés: el interés total sale de la suma de las cuotas.
+        $plan = $this->financiamiento->calcularPlan(
+            capital: $capital,
+            tasaMensual: $tasaMensual,
+            numeroCuotas: $numeroCuotas,
+            fechaInicio: $fechaCarbon,
+        );
+        $interesTotal = round(array_sum(array_map(fn ($c) => $c->montoInteres, $plan)), 2);
+
         DB::transaction(function () use (
             $cliente, $producto, $cantidad, $fechaVenta, $numeroCuotas,
-            $patronPago, $capital, $tasaSnapshot, $interesTotal, $fechaCarbon, $hoy,
+            $patronPago, $capital, $tasaEa, $tasaMensual, $interesTotal, $plan, $fechaCarbon, $hoy,
         ): void {
             $venta = Venta::create([
                 'cliente_id' => $cliente->id,
@@ -232,7 +254,8 @@ final class DemoHistoricoSeeder extends Seeder
                 'valor_total' => $capital,
                 'fecha' => $fechaVenta,
                 'numero_cuotas' => $numeroCuotas,
-                'tasa_interes_mensual' => $tasaSnapshot,
+                'tasa_interes_ea' => $tasaEa,
+                'tasa_interes_mensual' => $tasaMensual,
                 'monto_interes_total' => $interesTotal,
             ]);
 
@@ -245,12 +268,6 @@ final class DemoHistoricoSeeder extends Seeder
             ]);
             Producto::where('id', $producto->id)->decrement('cantidad', $cantidad);
 
-            $plan = $this->financiamiento->calcularPlan(
-                capital: $capital,
-                tasaMensual: $tasaSnapshot,
-                numeroCuotas: $numeroCuotas,
-                fechaInicio: $fechaCarbon,
-            );
             foreach ($plan as $p) {
                 Cuota::create([
                     'venta_id' => $venta->id,

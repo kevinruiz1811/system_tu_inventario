@@ -83,6 +83,7 @@ const defaultCliente = {
   direccion: "",
   cupo_credito: "",
   ingreso_base: "",
+  obligaciones_mensuales: "",
   referencia_nombre: "",
   referencia_telefono: "",
   referencia_relacion: "",
@@ -116,6 +117,7 @@ function ClienteDetalleContent() {
   const [cupoTouchedEdit, setCupoTouchedEdit] = useState(true);
   const { preview: editPreview, loading: editPreviewLoading } = useCupoPreview(
     editForm.ingreso_base,
+    editForm.obligaciones_mensuales,
   );
 
   // Filas expandidas en la tabla "Ventas del cliente" (para mostrar cuotas).
@@ -338,6 +340,10 @@ function ClienteDetalleContent() {
         cupo_credito: Number(editForm.cupo_credito),
         ingreso_base:
           editForm.ingreso_base === "" ? null : Number(editForm.ingreso_base),
+        obligaciones_mensuales:
+          editForm.obligaciones_mensuales === ""
+            ? 0
+            : Number(editForm.obligaciones_mensuales),
         referencia_nombre: editForm.referencia_nombre || null,
         referencia_telefono: editForm.referencia_telefono || null,
         referencia_relacion: editForm.referencia_relacion || null,
@@ -1018,7 +1024,7 @@ function ClienteDetalleContent() {
                                 <Box sx={{ p: 2, bgcolor: "action.hover" }}>
                                   <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
                                     Plan: {v.numero_cuotas} cuotas · tasa{" "}
-                                    {(Number(v.tasa_interes_mensual) * 100).toFixed(2)}% mensual
+                                    {(Number(v.tasa_interes_ea) * 100).toFixed(2)}% E.A.
                                   </Typography>
                                   <CuotasTable cuotas={v.cuotas} />
                                 </Box>

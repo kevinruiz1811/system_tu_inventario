@@ -26,9 +26,11 @@ final class ConfiguracionService
      * @var array<string, string>
      */
     private const DEFAULTS = [
-        'tasa_interes_mensual' => '0.015',
-        'tasa_mora_mensual' => '0.025',
-        'cupo_porcentaje_ingreso' => '0.25',
+        // Tasas expresadas en EFECTIVA ANUAL (E.A.), que es la unidad legal en Colombia.
+        'tasa_interes_ea' => '0.24',   // 24% E.A. de financiación (bajo el techo de usura)
+        'tasa_mora_ea' => '0.2879',    // tasa de mora E.A. (no puede superar la usura)
+        'tasa_usura_ea' => '0.2879',   // TECHO legal vigente (consumo y ordinario). Actualizar mensual.
+        'cupo_porcentaje_ingreso' => '0.30', // 30% del ingreso = capacidad de pago mensual
         'cupo_numero_cuotas_max' => '12',
         'factura_prefijo' => 'FAC',
     ];

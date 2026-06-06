@@ -40,6 +40,7 @@ const defaultCliente = {
   direccion: "",
   cupo_credito: "",
   ingreso_base: "",
+  obligaciones_mensuales: "",
   referencia_nombre: "",
   referencia_telefono: "",
   referencia_relacion: "",
@@ -63,7 +64,10 @@ const ClientesGestion = () => {
   const [cupoTouched, setCupoTouched] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const { preview, loading: previewLoading } = useCupoPreview(form.ingreso_base);
+  const { preview, loading: previewLoading } = useCupoPreview(
+    form.ingreso_base,
+    form.obligaciones_mensuales,
+  );
 
   // Auto-rellena el cupo con el preaprobado mientras el usuario no lo haya tocado.
   useEffect(() => {
@@ -171,6 +175,8 @@ const ClientesGestion = () => {
     direccion: form.direccion || null,
     cupo_credito: Number(form.cupo_credito),
     ingreso_base: form.ingreso_base === "" ? null : Number(form.ingreso_base),
+    obligaciones_mensuales:
+      form.obligaciones_mensuales === "" ? 0 : Number(form.obligaciones_mensuales),
     referencia_nombre: form.referencia_nombre || null,
     referencia_telefono: form.referencia_telefono || null,
     referencia_relacion: form.referencia_relacion || null,
