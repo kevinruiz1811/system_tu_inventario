@@ -284,7 +284,12 @@ final class FinanciamientoService
         $pagado = (float) $cuota->monto_pagado;
         $total = (float) $cuota->monto_total;
         $vencimiento = Carbon::parse($cuota->fecha_vencimiento);
-        $vencida = $vencimiento->isPast();
+        // "Vencida" se evalúa por FECHA, no por hora (igual que MoraService::clienteEnMora
+        // y los accesores de mora en vivo). Una cuota NO está atrasada el mismo día de su
+        // vencimiento, solo a partir del día siguiente. Antes se usaba isPast() (con hora),
+        // lo que marcaba "atrasada" una cuota que vence hoy aunque el cliente siga al día
+        // y la mora sea $0 — una incoherencia entre el estado y el bloqueo de ventas.
+        $vencida = $vencimiento->startOfDay()->lt(Carbon::today());
 
         if ($pagado >= $total - self::EPSILON) {
             $cuota->estado = Cuota::ESTADO_PAGADA;

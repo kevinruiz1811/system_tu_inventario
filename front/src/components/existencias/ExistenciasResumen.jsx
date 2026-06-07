@@ -10,8 +10,6 @@ import {
 import { Link as RouterLink } from "react-router-dom";
 import ListAltIcon from "@mui/icons-material/ListAlt";
 
-const UMBRAL_BAJO = 5;
-
 export default function ExistenciasResumen({ stockList }) {
   const stock = Array.isArray(stockList) ? stockList : [];
 
@@ -22,7 +20,9 @@ export default function ExistenciasResumen({ stockList }) {
     );
     const bajo = stock.filter((r) => {
       const q = Number(r.cantidad) || 0;
-      return q > 0 && q <= UMBRAL_BAJO;
+      // Umbral por producto (stock_minimo), coherente con la tabla de productos.
+      const min = Number(r.stock_minimo) || 0;
+      return q > 0 && q <= min;
     }).length;
     const agotados = stock.filter((r) => (Number(r.cantidad) || 0) === 0).length;
     const categorias = new Set(
@@ -88,7 +88,7 @@ export default function ExistenciasResumen({ stockList }) {
           <Chip
             size="small"
             color="warning"
-            label={`${m.bajo} con ≤ ${UMBRAL_BAJO} uds.`}
+            label={`${m.bajo} en stock bajo`}
           />
         )}
         {m.agotados > 0 && (
@@ -105,7 +105,7 @@ export default function ExistenciasResumen({ stockList }) {
           <Alert severity={m.agotados > 0 ? "warning" : "info"} variant="outlined">
             {m.agotados > 0 && <>Hay ítems con existencia en cero.</>}
             {m.agotados === 0 && m.bajo > 0 && (
-              <>Existencia baja en uno o más ítems (≤ {UMBRAL_BAJO} uds.).</>
+              <>Existencia baja en uno o más ítems (por debajo de su mínimo configurado).</>
             )}
           </Alert>
         </Box>

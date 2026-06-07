@@ -13,5 +13,7 @@ Artisan::command('inspire', function () {
 // bloquean automáticamente mientras no se actualice).
 Schedule::command('usura:verificar')->monthlyOn(1, '08:00');
 
-// Auditoría 1.5: verificación periódica de integridad de la cartera.
-Schedule::command('cartera:reconciliar')->weeklyOn(1, '03:00');
+// Auditoría 1.5: reconciliación periódica de la cartera. Con --corregir repara
+// monto_pagado desfasado y recalcula el estado de las cuotas (marca "atrasada" las
+// vencidas sin pago), evitando que el estado persistido quede desactualizado.
+Schedule::command('cartera:reconciliar --corregir')->weeklyOn(1, '03:00');

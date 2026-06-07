@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Models\Cliente;
 use App\Models\Cuota;
 use App\Models\Producto;
 use App\Models\Venta;
@@ -131,6 +132,30 @@ final class VentaController extends Controller
             );
         }
 
+        // Regla de negocio: el cupo de crédito limita la deuda total vigente del
+        // cliente (capacidad de pago). La nueva venta no puede dejar la deuda por
+        // encima del cupo. Antes solo se advertía en el front; ahora se valida aquí.
+        $cliente = Cliente::findOrFail((int) $data['cliente_id']);
+        $cupo = (float) ($cliente->cupo_credito ?? 0);
+        $deudaActual = Venta::where('cliente_id', $cliente->id)->get()
+            ->sum(fn (Venta $v): float => max(0.0, (float) $v->saldo));
+        $disponible = round($cupo - $deudaActual, 2);
+        $nuevaDeuda = round($totalAPagar - $abonoInicial, 2);
+        if ($nuevaDeuda > $disponible + 0.01) {
+            return $this->error422(
+                sprintf(
+                    'La venta supera el cupo de crédito disponible del cliente. '
+                    . 'Cupo: $%s · Deuda actual: $%s · Disponible: $%s · Esta venta agrega: $%s. '
+                    . 'Reduce el monto, sube el abono inicial o registra abonos pendientes.',
+                    number_format($cupo, 0, ',', '.'),
+                    number_format($deudaActual, 0, ',', '.'),
+                    number_format(max(0.0, $disponible), 0, ',', '.'),
+                    number_format($nuevaDeuda, 0, ',', '.'),
+                ),
+                ['cupo_credito'],
+            );
+        }
+
         // Validar stock disponible ANTES de cualquier escritura.
         if ($tieneItems) {
             $faltas = $this->verificarStock($items);
@@ -218,6 +243,16 @@ final class VentaController extends Controller
             $rules['valor_total'] = 'required|numeric|min:0.01';
         }
         $data = $request->validate($rules);
+
+        // No se puede reasignar la venta a un cliente en mora: evadiría el bloqueo
+        // que aplica al crear ventas (misma regla de negocio).
+        if ((int) $data['cliente_id'] !== (int) $venta->cliente_id
+            && $this->mora->clienteEnMora((int) $data['cliente_id'])) {
+            return $this->error422(
+                'No se puede reasignar la venta a un cliente en mora. Debe ponerse al día primero.',
+                ['cliente_id'],
+            );
+        }
 
         if ($tieneItems || $tieneCuotas) {
             unset($data['valor_total']);

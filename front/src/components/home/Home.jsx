@@ -182,28 +182,6 @@ function DashboardContent() {
       0,
     );
 
-    const deudasPorCliente = {};
-    for (const v of ventas) {
-      const saldo = getSaldo(v);
-      if (saldo <= 0) continue;
-      const id = String(v.cliente_id ?? "");
-      if (!deudasPorCliente[id]) deudasPorCliente[id] = 0;
-      deudasPorCliente[id] += saldo;
-    }
-    const topDeudores = Object.entries(deudasPorCliente)
-      .map(([id, saldo]) => {
-        const c = clientes.find((x) => String(x.id) === id);
-        return {
-          id,
-          nombre: c ? c.nombre : "Cliente eliminado",
-          documento: c?.documento ?? "",
-          saldo,
-          cupo: Number(c?.cupo_credito) || 0,
-        };
-      })
-      .sort((a, b) => b.saldo - a.saldo)
-      .slice(0, 5);
-
     const evolucion = buildMonthlySeries(ventas);
 
     return {
@@ -214,7 +192,6 @@ function DashboardContent() {
       unidadesTotales,
       totalClientes: clientes.length,
       totalProductos: productos.length,
-      topDeudores,
       evolucion,
     };
   }, [ventas, clientes, productos]);

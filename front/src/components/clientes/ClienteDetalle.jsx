@@ -229,11 +229,17 @@ function ClienteDetalleContent() {
     const cuotasVencidas = [];
     for (const v of ventasCliente) {
       for (const c of v.cuotas || []) {
-        if (c.estado === "atrasada") {
-          const saldoCuota = Math.max(
-            0,
-            (Number(c.monto_total) || 0) - (Number(c.monto_pagado) || 0),
-          );
+        const saldoCuota = Math.max(
+          0,
+          (Number(c.monto_total) || 0) - (Number(c.monto_pagado) || 0),
+        );
+        // Una cuota está vencida según los indicadores EN VIVO del backend
+        // (dias_mora > 0 ⇒ ya venció y aún tiene saldo), NO según `estado`, que es
+        // una columna persistida que queda desfasada cuando la cuota vence sin
+        // recibir abonos. Usar `estado === "atrasada"` dejaba el "monto para ponerse
+        // al día" en $0 aunque hubiera interés de mora acumulado.
+        const enMoraCuota = saldoCuota > 0 && Number(c.dias_mora) > 0;
+        if (enMoraCuota) {
           cuotasVencidas.push({
             ventaDescripcion: v.descripcion,
             numero: c.numero,
@@ -966,8 +972,16 @@ function ClienteDetalleContent() {
                     const saldo = getSaldo(v);
                     const expanded = Boolean(expandedRows[v.id]);
                     const tieneCuotas = Array.isArray(v.cuotas) && v.cuotas.length > 0;
+                    // En vivo (dias_mora > 0 + saldo), no por `estado` persistido,
+                    // que puede quedar desfasado si la cuota vence sin recibir abonos.
                     const cuotasAtrasadas = tieneCuotas
-                      ? v.cuotas.filter((c) => c.estado === "atrasada").length
+                      ? v.cuotas.filter(
+                          (c) =>
+                            Number(c.dias_mora) > 0 &&
+                            (Number(c.monto_total) || 0) -
+                              (Number(c.monto_pagado) || 0) >
+                              0,
+                        ).length
                       : 0;
                     return (
                       <React.Fragment key={v.id}>
@@ -1228,9 +1242,10 @@ function ClienteDetalleContent() {
                   </Typography>
                 </Box>
                 {excede && (
-                  <Alert severity="warning" sx={{ gridColumn: "1 / -1", mt: 0.5 }}>
-                    Esta venta superará el cupo registrado. Puedes continuar, pero conviene
-                    revisar el cupo del cliente.
+                  <Alert severity="error" sx={{ gridColumn: "1 / -1", mt: 0.5 }}>
+                    Esta venta supera el cupo disponible del cliente y será rechazada al
+                    guardarla. Reduce el monto, sube el abono inicial o registra los abonos
+                    pendientes para liberar cupo.
                   </Alert>
                 )}
               </Box>

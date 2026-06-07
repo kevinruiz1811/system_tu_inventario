@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class AdminUserController extends Controller
 {
@@ -22,7 +23,7 @@ class AdminUserController extends Controller
             'nombre' => 'required|string|max:255',
             'usuario_login' => 'required|string|max:255|unique:users,username',
             'correo' => 'required|email|max:255|unique:users,email',
-            'rol' => 'required|string|max:50',
+            'rol' => ['required', 'string', Rule::in(User::ROLES)],
             'telefono' => 'nullable|string|max:50',
             'password' => 'nullable|string|min:4',
         ]);
@@ -62,7 +63,7 @@ class AdminUserController extends Controller
             'nombre' => 'required|string|max:255',
             'usuario_login' => 'required|string|max:255|unique:users,username,' . $user->id,
             'correo' => 'required|email|max:255|unique:users,email,' . $user->id,
-            'rol' => 'required|string|max:50',
+            'rol' => ['required', 'string', Rule::in(User::ROLES)],
             'telefono' => 'nullable|string|max:50',
             'password' => 'nullable|string|min:4',
         ]);

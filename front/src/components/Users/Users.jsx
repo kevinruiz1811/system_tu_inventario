@@ -13,6 +13,7 @@ import {
   TablePagination,
   IconButton,
   Skeleton,
+  MenuItem,
   TextField,
   Dialog,
   DialogTitle,
@@ -28,6 +29,9 @@ import { Tooltip } from "@mui/material";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
 import { api, extractValidationMessage, getStoredUser } from "../../utils/api";
+
+// Roles válidos del sistema (debe coincidir con User::ROLES en el backend).
+const ROLES = ["Administrador", "Vendedor"];
 
 const defaultUser = {
   id: null,
@@ -413,7 +417,11 @@ const UsersGestion = () => {
         <DialogContent>
           <TextField margin="dense" label="Nombre completo" name="nombre" fullWidth value={formUser.nombre} onChange={handleFormChange} />
           <TextField margin="dense" label="Usuario (login)" name="usuario_login" fullWidth value={formUser.usuario_login} onChange={handleFormChange} />
-          <TextField margin="dense" label="Rol en el sistema" name="rol" fullWidth value={formUser.rol} onChange={handleFormChange} />
+          <TextField select margin="dense" label="Rol en el sistema" name="rol" fullWidth value={formUser.rol} onChange={handleFormChange}>
+            {ROLES.map((r) => (
+              <MenuItem key={r} value={r}>{r}</MenuItem>
+            ))}
+          </TextField>
           <TextField margin="dense" label="Teléfono" name="telefono" fullWidth value={formUser.telefono} onChange={handleFormChange} />
           <TextField margin="dense" label="Correo" name="correo" type="email" fullWidth value={formUser.correo} onChange={handleFormChange} />
           <TextField
@@ -445,7 +453,11 @@ const UsersGestion = () => {
         <DialogContent>
           <TextField margin="dense" label="Nombre completo" name="nombre" fullWidth value={formUser.nombre} onChange={handleFormChange} />
           <TextField margin="dense" label="Usuario (login)" name="usuario_login" fullWidth value={formUser.usuario_login} onChange={handleFormChange} />
-          <TextField margin="dense" label="Rol" name="rol" fullWidth value={formUser.rol} onChange={handleFormChange} />
+          <TextField select margin="dense" label="Rol" name="rol" fullWidth value={formUser.rol} onChange={handleFormChange}>
+            {ROLES.map((r) => (
+              <MenuItem key={r} value={r}>{r}</MenuItem>
+            ))}
+          </TextField>
           <TextField margin="dense" label="Teléfono" name="telefono" fullWidth value={formUser.telefono} onChange={handleFormChange} />
           <TextField margin="dense" label="Correo" name="correo" type="email" fullWidth value={formUser.correo} onChange={handleFormChange} />
           <TextField

@@ -14,6 +14,13 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     /**
+     * Roles válidos del sistema (lista blanca). El control de acceso por rol
+     * (middleware EnsureRole) sólo reconoce estos valores; cualquier otro no
+     * concedería permisos, así que se rechazan en la validación.
+     */
+    public const ROLES = ['Administrador', 'Vendedor'];
+
+    /**
      * The attributes that are mass assignable.
      *
      * @var list<string>

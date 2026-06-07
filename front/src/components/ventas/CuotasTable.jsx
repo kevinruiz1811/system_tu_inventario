@@ -70,6 +70,9 @@ export default function CuotasTable({ cuotas, dense = true }) {
             const pagado = Number(c.monto_pagado) || 0;
             const saldo = Math.max(0, total - pagado);
             const dias = diasMora(c);
+            // Estado mostrado en vivo: una cuota vencida con saldo es "atrasada"
+            // aunque la columna `estado` aún no se haya recalculado en el backend.
+            const estadoVivo = saldo > 0 && dias > 0 ? "atrasada" : c.estado;
             const esProxima = proxima && proxima.id === c.id;
             return (
               <TableRow
@@ -101,7 +104,7 @@ export default function CuotasTable({ cuotas, dense = true }) {
                 <TableCell align="right">{formatMoney(pagado)}</TableCell>
                 <TableCell align="right">{formatMoney(saldo)}</TableCell>
                 <TableCell>
-                  <CuotaEstadoChip estado={c.estado} />
+                  <CuotaEstadoChip estado={estadoVivo} />
                 </TableCell>
                 <TableCell align="right" sx={{ color: dias > 0 ? "error.main" : "text.secondary" }}>
                   {dias > 0 ? `${dias}d` : "—"}

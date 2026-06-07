@@ -40,7 +40,11 @@ final class DemoHistoricoSeeder extends Seeder
 
     public function run(): void
     {
-        if (Cliente::where('documento', 'like', self::PREFIJO_DOC . '%')->exists()) {
+        // El guard debe consultar el ÍNDICE CIEGO (documento_hash), no la columna
+        // `documento` que está cifrada con IV aleatorio: un LIKE sobre el ciphertext
+        // nunca coincide y rompía la idempotencia (el seeder se re-ejecutaba y
+        // duplicaba productos al fallar por documento_hash único).
+        if (Cliente::where('documento_hash', Cliente::hashDocumento(self::PREFIJO_DOC . '1098123451'))->exists()) {
             $this->command?->warn('Los datos DEMO ya existen — seeder skipped.');
             return;
         }
@@ -50,6 +54,7 @@ final class DemoHistoricoSeeder extends Seeder
         $productos = $this->crearProductos();
         $clientes = $this->crearClientes();
         $this->crearVentasHistoricas($clientes, $productos);
+        $this->recalcularEstadosDemo();
 
         $this->command?->info('Datos DEMO insertados:');
         $this->command?->line(sprintf(
@@ -237,6 +242,18 @@ final class DemoHistoricoSeeder extends Seeder
                 numeroCuotas: $numeroCuotas,
                 patronPago: $patronPago,
             );
+        }
+    }
+
+    /**
+     * Recalcula el estado persistido de TODAS las cuotas según la fecha actual.
+     * Sin esto, las cuotas vencidas que nunca recibieron abono ("sin_pago") nacen
+     * con estado "pendiente" en vez de "atrasada" (desfase de datos).
+     */
+    private function recalcularEstadosDemo(): void
+    {
+        foreach (Venta::with('cuotas')->get() as $venta) {
+            $this->financiamiento->recalcularEstados($venta);
         }
     }
 

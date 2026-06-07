@@ -158,7 +158,11 @@ export function generarEstadoCuentaPDF(cliente, ventas) {
               formatMoney(v.valor_total),
               formatMoney(abonado),
               formatMoney(saldo),
-              saldo <= 0 ? "Pagada" : "Pendiente",
+              saldo <= 0
+                ? "Pagada"
+                : v.tiene_mora
+                  ? `En mora (${v.dias_mora || 0}d)`
+                  : "Pendiente",
             ];
           })
       : [["—", "Sin ventas registradas", "", "", "", ""]],
@@ -181,6 +185,62 @@ export function generarEstadoCuentaPDF(cliente, ventas) {
   });
 
   let cursorY = doc.lastAutoTable.finalY + 24;
+
+  // Resumen de mora: refleja la deuda REAL (saldo vencido + interés de mora) que el
+  // cliente debe pagar para ponerse al día. Usa indicadores en vivo (dias_mora), no
+  // el estado persistido. Antes este documento omitía la mora y subreportaba la deuda.
+  let saldoVencidoTotal = 0;
+  let interesMoraTotal = 0;
+  let hayMora = false;
+  for (const v of ventas) {
+    if (Array.isArray(v.cuotas) && v.cuotas.length) {
+      for (const c of v.cuotas) {
+        const saldoC = Math.max(
+          0,
+          (Number(c.monto_total) || 0) - (Number(c.monto_pagado) || 0),
+        );
+        if (saldoC > 0 && Number(c.dias_mora) > 0) {
+          hayMora = true;
+          saldoVencidoTotal += saldoC;
+          interesMoraTotal += Number(c.interes_mora) || 0;
+        }
+      }
+    } else if (v.tiene_mora) {
+      hayMora = true;
+      saldoVencidoTotal += Math.max(0, getSaldo(v));
+      interesMoraTotal += Number(v.interes_mora) || 0;
+    }
+  }
+
+  if (hayMora) {
+    if (cursorY > 690) {
+      doc.addPage();
+      cursorY = 60;
+    }
+    const montoAlDia = saldoVencidoTotal + interesMoraTotal;
+    doc.setFillColor(254, 242, 242);
+    doc.setDrawColor(220, 53, 69);
+    doc.roundedRect(margin, cursorY, pageWidth - margin * 2, 40, 4, 4, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(176, 32, 42);
+    doc.text("Cliente en mora — pagos vencidos", margin + 10, cursorY + 13);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(...COLORS.text);
+    doc.text(
+      `Saldo de cuotas vencidas: ${formatMoney(saldoVencidoTotal)}     Interés de mora acumulado: ${formatMoney(interesMoraTotal)}`,
+      margin + 10,
+      cursorY + 26,
+    );
+    doc.setFont("helvetica", "bold");
+    doc.text(
+      `Total para ponerse al día: ${formatMoney(montoAlDia)}`,
+      margin + 10,
+      cursorY + 36,
+    );
+    cursorY += 40 + 20;
+  }
 
   const abonosFlat = ventas
     .flatMap((v) =>

@@ -29,6 +29,7 @@ import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
 import { useNavigate } from "react-router-dom";
 import { api, extractValidationMessage } from "../../utils/api";
+import { formatMoney } from "../../utils/ventasFinance";
 import ClienteFormFields, { RELACIONES } from "./ClienteFormFields";
 import { useCupoPreview } from "./useCupoPreview";
 
@@ -346,8 +347,12 @@ const ClientesGestion = () => {
                       <TableCell>{c.nombre}</TableCell>
                       <TableCell>{c.documento}</TableCell>
                       <TableCell>{c.telefono || "—"}</TableCell>
-                      <TableCell>{c.cupo_credito}</TableCell>
-                      <TableCell>{c.ingreso_base ?? "—"}</TableCell>
+                      <TableCell>{formatMoney(c.cupo_credito)}</TableCell>
+                      <TableCell>
+                        {c.ingreso_base != null && c.ingreso_base !== ""
+                          ? formatMoney(c.ingreso_base)
+                          : "—"}
+                      </TableCell>
                       <TableCell align="right">
                         <IconButton
                           color="primary"

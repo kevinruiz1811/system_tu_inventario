@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\Route;
 // Health check público (sin auth) para monitoreo y diagnóstico en prod.
 Route::get('/health', [HealthController::class, 'index']);
 
-Route::post('/login', [AuthController::class, 'login']);
+// Throttle anti fuerza bruta: máx. 6 intentos de login por minuto por IP.
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:6,1');
 
 Route::middleware('auth:sanctum')->group(function () {
     // Auth
@@ -35,12 +36,13 @@ Route::middleware('auth:sanctum')->group(function () {
         ];
     });
 
-    // Catálogo de productos
+    // Catálogo de productos. Lectura abierta a cualquier rol; la gestión del
+    // catálogo (precios/stock) y su eliminación son acciones de Administrador.
     Route::get('/productos', [ProductoController::class, 'index']);
-    Route::post('/productos', [ProductoController::class, 'store']);
     Route::get('/productos/{id}', [ProductoController::class, 'show']);
-    Route::put('/productos/{id}', [ProductoController::class, 'update']);
-    Route::delete('/productos/{id}', [ProductoController::class, 'destroy']);
+    Route::post('/productos', [ProductoController::class, 'store'])->middleware('rol:Administrador');
+    Route::put('/productos/{id}', [ProductoController::class, 'update'])->middleware('rol:Administrador');
+    Route::delete('/productos/{id}', [ProductoController::class, 'destroy'])->middleware('rol:Administrador');
 
     // Top deudores con ganancia (consumido por el Tablero de control).
     // Debe ir ANTES de /clientes/{id} para que no se interprete "top-deudores" como un id.
@@ -56,8 +58,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/clientes', [ClienteController::class, 'index']);
     Route::post('/clientes', [ClienteController::class, 'store']);
     Route::get('/clientes/{id}', [ClienteController::class, 'show']);
-    // Derecho de acceso del titular (Habeas Data, auditoría 3.1).
-    Route::get('/clientes/{id}/datos-personales', [ClienteController::class, 'datosPersonales']);
+    // Derecho de acceso del titular (Habeas Data, auditoría 3.1). Export de datos
+    // personales descifrados → restringido a Administrador.
+    Route::get('/clientes/{id}/datos-personales', [ClienteController::class, 'datosPersonales'])->middleware('rol:Administrador');
     Route::put('/clientes/{id}', [ClienteController::class, 'update']);
     // Supresión: acción sensible → solo Administrador.
     Route::delete('/clientes/{id}', [ClienteController::class, 'destroy'])->middleware('rol:Administrador');

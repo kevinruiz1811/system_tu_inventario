@@ -552,6 +552,8 @@ const VentasGestion = () => {
                         <TableCell>
                           {saldo <= 0 ? (
                             <Chip size="small" label="Pagada" color="success" variant="outlined" />
+                          ) : v.tiene_mora ? (
+                            <Chip size="small" label={`En mora · ${v.dias_mora}d`} color="error" />
                           ) : (
                             <Chip size="small" label="Pendiente" color="warning" variant="outlined" />
                           )}
