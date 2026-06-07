@@ -56,8 +56,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/clientes', [ClienteController::class, 'index']);
     Route::post('/clientes', [ClienteController::class, 'store']);
     Route::get('/clientes/{id}', [ClienteController::class, 'show']);
+    // Derecho de acceso del titular (Habeas Data, auditoría 3.1).
+    Route::get('/clientes/{id}/datos-personales', [ClienteController::class, 'datosPersonales']);
     Route::put('/clientes/{id}', [ClienteController::class, 'update']);
-    Route::delete('/clientes/{id}', [ClienteController::class, 'destroy']);
+    // Supresión: acción sensible → solo Administrador.
+    Route::delete('/clientes/{id}', [ClienteController::class, 'destroy'])->middleware('rol:Administrador');
 
     // Ventas a crédito
     Route::get('/ventas', [VentaController::class, 'index']);
@@ -73,9 +76,10 @@ Route::middleware('auth:sanctum')->group(function () {
     // Factura: idempotente. Útil para ventas legacy que no la tenían al crearse.
     Route::post('/ventas/{venta}/factura/emitir', [FacturaController::class, 'emitir']);
 
-    // Configuración del sistema (tasa interés, % cupo, etc.)
+    // Configuración del sistema (tasa interés, % cupo, usura…) — solo Administrador,
+    // porque cambia parámetros legales/financieros sensibles (auditoría 2.1 / 3.2).
     Route::get('/configuracion', [ConfiguracionController::class, 'index']);
-    Route::put('/configuracion', [ConfiguracionController::class, 'update']);
+    Route::put('/configuracion', [ConfiguracionController::class, 'update'])->middleware('rol:Administrador');
 
     // Calculadora de cupo preaprobado (no persiste; preview en vivo desde el front).
     Route::post('/cupo/calcular', [CupoController::class, 'calcular']);
@@ -83,10 +87,12 @@ Route::middleware('auth:sanctum')->group(function () {
     // Preview del plan de cuotas (no persiste; el front lo muestra mientras digita).
     Route::post('/cuotas/preview', [CuotasController::class, 'preview']);
 
-    // Administración de usuarios del sistema
-    Route::get('/usuarios', [AdminUserController::class, 'index']);
-    Route::post('/usuarios', [AdminUserController::class, 'store']);
-    Route::get('/usuarios/{id}', [AdminUserController::class, 'show']);
-    Route::put('/usuarios/{id}', [AdminUserController::class, 'update']);
-    Route::delete('/usuarios/{id}', [AdminUserController::class, 'destroy']);
+    // Administración de usuarios del sistema — solo Administrador (auditoría 2.1).
+    Route::middleware('rol:Administrador')->group(function () {
+        Route::get('/usuarios', [AdminUserController::class, 'index']);
+        Route::post('/usuarios', [AdminUserController::class, 'store']);
+        Route::get('/usuarios/{id}', [AdminUserController::class, 'show']);
+        Route::put('/usuarios/{id}', [AdminUserController::class, 'update']);
+        Route::delete('/usuarios/{id}', [AdminUserController::class, 'destroy']);
+    });
 });

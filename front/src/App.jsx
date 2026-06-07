@@ -15,6 +15,7 @@ import Users from "./components/Users/Users";
 import Clientes from "./components/clientes/Clientes";
 import ClienteDetalle from "./components/clientes/ClienteDetalle";
 import Ventas from "./components/ventas/Ventas";
+import { PoliticaPrivacidad, Terminos } from "./components/legal/LegalDocs";
 import { getToken } from "./utils/api";
 
 /**
@@ -65,6 +66,9 @@ function App() {
       <AuthExpiredListener />
       <Routes>
         <Route path="/" element={<Login />} />
+        {/* Páginas legales públicas (Ley 1581 / auditoría 3.4) */}
+        <Route path="/privacidad" element={<PoliticaPrivacidad />} />
+        <Route path="/terminos" element={<Terminos />} />
         <Route
           path="/home"
           element={

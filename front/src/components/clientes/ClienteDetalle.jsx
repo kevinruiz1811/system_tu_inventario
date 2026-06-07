@@ -225,7 +225,34 @@ function ClienteDetalleContent() {
       (m, v) => Math.max(m, Number(v.dias_mora) || 0),
       0,
     );
-    return { totalComprado, totalAbonado, deuda, interesMora, enMora, diasMoraMax };
+    // Detalle de cuotas vencidas + monto exacto para ponerse al día (auditoría 5.4).
+    const cuotasVencidas = [];
+    for (const v of ventasCliente) {
+      for (const c of v.cuotas || []) {
+        if (c.estado === "atrasada") {
+          const saldoCuota = Math.max(
+            0,
+            (Number(c.monto_total) || 0) - (Number(c.monto_pagado) || 0),
+          );
+          cuotasVencidas.push({
+            ventaDescripcion: v.descripcion,
+            numero: c.numero,
+            fecha_vencimiento: c.fecha_vencimiento,
+            saldo: saldoCuota,
+            interes_mora: Number(c.interes_mora) || 0,
+            dias: Number(c.dias_mora) || 0,
+          });
+        }
+      }
+    }
+    const montoAlDia = cuotasVencidas.reduce(
+      (s, c) => s + c.saldo + c.interes_mora,
+      0,
+    );
+    return {
+      totalComprado, totalAbonado, deuda, interesMora, enMora, diasMoraMax,
+      cuotasVencidas, montoAlDia,
+    };
   }, [ventasCliente]);
 
   const timeline = useMemo(() => {
@@ -822,9 +849,27 @@ function ClienteDetalleContent() {
 
       {stats.enMora && (
         <Alert severity="error" sx={{ mb: 2 }}>
-          <b>Cliente en mora</b> ({stats.diasMoraMax} días de atraso máximo). No se
-          le pueden registrar nuevas ventas hasta ponerse al día. Interés de mora
-          acumulado: <b>{formatMoney(stats.interesMora)}</b>.
+          <Typography variant="body2" sx={{ mb: 0.5 }}>
+            <b>Cliente en mora</b> ({stats.diasMoraMax} días de atraso máximo). No se le
+            pueden registrar nuevas ventas hasta ponerse al día.
+          </Typography>
+          <Typography variant="body2" sx={{ mb: 1 }}>
+            Monto exacto para ponerse al día:{" "}
+            <b>{formatMoney(stats.montoAlDia)}</b>{" "}
+            <Typography component="span" variant="caption" color="text.secondary">
+              (saldo de cuotas vencidas + interés de mora {formatMoney(stats.interesMora)})
+            </Typography>
+          </Typography>
+          {stats.cuotasVencidas.length > 0 && (
+            <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+              {stats.cuotasVencidas.slice(0, 6).map((c, i) => (
+                <Typography component="li" variant="caption" key={i}>
+                  Cuota #{c.numero} ({c.fecha_vencimiento}, {c.dias}d):{" "}
+                  saldo {formatMoney(c.saldo)} + mora {formatMoney(c.interes_mora)}
+                </Typography>
+              ))}
+            </Box>
+          )}
         </Alert>
       )}
 
@@ -978,7 +1023,7 @@ function ClienteDetalleContent() {
                             )}
                           </TableCell>
                           <TableCell align="right">
-                            <Tooltip title={v.numero_factura ? `Descargar ${v.numero_factura}` : "Emitir y descargar factura"}>
+                            <Tooltip title={v.numero_factura ? `Descargar comprobante ${v.numero_factura}` : "Emitir y descargar comprobante"}>
                               <span>
                                 <IconButton
                                   size="small"
@@ -988,7 +1033,7 @@ function ClienteDetalleContent() {
                                     if (!result.ok) {
                                       Swal.fire({
                                         icon: "error",
-                                        title: "No se pudo generar la factura",
+                                        title: "No se pudo generar el comprobante",
                                         text: result.error,
                                       });
                                     } else if (!v.numero_factura) {

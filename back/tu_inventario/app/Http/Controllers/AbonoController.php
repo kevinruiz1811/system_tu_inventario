@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Abono;
 use App\Models\Venta;
+use App\Services\CarteraService;
 use App\Services\FinanciamientoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,6 +16,7 @@ final class AbonoController extends Controller
 {
     public function __construct(
         private readonly FinanciamientoService $financiamiento,
+        private readonly CarteraService $cartera,
     ) {}
 
     /**
@@ -64,18 +66,15 @@ final class AbonoController extends Controller
     public function destroy(int $ventaId, int $abonoId): JsonResponse
     {
         $abono = Abono::where('venta_id', $ventaId)->where('id', $abonoId)->firstOrFail();
-        // Al borrar, CASCADE limpia las aplicaciones; el monto_pagado denormalizado de
-        // las cuotas afectadas queda inconsistente. Por seguridad recalculamos.
         $venta = $abono->venta;
+
+        // Al borrar, el CASCADE limpia las aplicaciones; el monto_pagado denormalizado
+        // queda inconsistente. El recálculo se centraliza en CarteraService (auditoría 1.5)
+        // para que TODO camino de escritura use exactamente la misma lógica.
         DB::transaction(function () use ($abono, $venta): void {
             $abono->delete();
-            // Recalcular monto_pagado de las cuotas tocadas por este abono.
-            if ($venta->cuotas->isNotEmpty()) {
-                foreach ($venta->cuotas as $cuota) {
-                    $cuota->monto_pagado = (float) $cuota->aplicaciones()->sum('monto_aplicado');
-                    $cuota->save();
-                }
-                $this->financiamiento->recalcularEstados($venta);
+            if ($venta->cuotas()->exists()) {
+                $this->cartera->recalcularVenta($venta);
             }
         });
 

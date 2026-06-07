@@ -81,6 +81,27 @@ final class FinanciamientoService
         return $ea <= $this->tasaUsuraEa() + 1e-9;
     }
 
+    /** Fecha (Y-m-d) hasta la cual el techo de usura está vigente. */
+    public function usuraVigenciaFecha(): ?string
+    {
+        return $this->configuracion->get('tasa_usura_vigencia');
+    }
+
+    /**
+     * ¿El techo de usura sigue vigente hoy? (auditoría 3.2).
+     * Si la vigencia está vencida, NO se debe permitir nuevas ventas hasta
+     * que el administrador actualice el dato con la certificación del mes.
+     */
+    public function usuraVigente(?Carbon $hoy = null): bool
+    {
+        $vig = $this->usuraVigenciaFecha();
+        if (empty($vig)) {
+            return false; // sin fecha de vigencia → tratamos como vencida (fail-safe)
+        }
+        $hoy ??= Carbon::now();
+        return Carbon::parse($vig)->endOfDay()->greaterThanOrEqualTo($hoy);
+    }
+
     /**
      * Construye el plan de pagos para una venta a crédito.
      *

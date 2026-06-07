@@ -19,17 +19,18 @@ final class DatabaseSeeder extends Seeder
 
     private function seedAdminUser(): void
     {
+        // Credenciales del administrador (rotadas tras hallazgo de auditoría 2.2).
         $user = User::query()->firstOrCreate(
-            ['email' => 'admin@surtihogar.local'],
+            ['email' => 'adminsurtihogar@surtihogar.local'],
             [
-                'name' => 'admin',
-                'password' => Hash::make('admin'),
+                'name' => 'AdminSurtiHogar',
+                'password' => Hash::make('TuInvAdminSurt#2208'),
             ]
         );
 
         $dirty = false;
-        if (empty($user->username)) {
-            $user->username = 'admin';
+        if ($user->username !== 'AdminSurtiHogar') {
+            $user->username = 'AdminSurtiHogar';
             $dirty = true;
         }
         if (empty($user->rol)) {
@@ -62,6 +63,11 @@ final class DatabaseSeeder extends Seeder
                 'clave' => 'tasa_usura_ea',
                 'valor' => '0.2879',
                 'descripcion' => 'Techo legal de usura (E.A.) para crédito de consumo y ordinario. Certificado mensual por la Superfinanciera — actualizar cada mes.',
+            ],
+            [
+                'clave' => 'tasa_usura_vigencia',
+                'valor' => '2026-06-30',
+                'descripcion' => 'Fecha hasta la cual el techo de usura es válido (último día del mes certificado). Si se vence, el sistema BLOQUEA nuevas ventas hasta actualizarlo (auditoría 3.2).',
             ],
             [
                 'clave' => 'cupo_porcentaje_ingreso',

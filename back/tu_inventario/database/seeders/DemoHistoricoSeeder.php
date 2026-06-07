@@ -10,6 +10,7 @@ use App\Models\Producto;
 use App\Models\Venta;
 use App\Services\FacturaService;
 use App\Services\FinanciamientoService;
+use App\Services\MoraService;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +35,7 @@ final class DemoHistoricoSeeder extends Seeder
     public function __construct(
         private readonly FinanciamientoService $financiamiento,
         private readonly FacturaService $facturaService,
+        private readonly MoraService $mora,
     ) {}
 
     public function run(): void
@@ -146,6 +148,10 @@ final class DemoHistoricoSeeder extends Seeder
                 'ingreso_base' => $ingreso,
                 'obligaciones_mensuales' => $obligaciones,
                 'cupo_credito' => $cupo,
+                // Habeas Data: consentimiento registrado (datos demo).
+                'autorizacion_datos' => true,
+                'autorizacion_datos_at' => now(),
+                'referencia_autoriza' => true,
             ]);
         }
         return $clientes;
@@ -192,6 +198,18 @@ final class DemoHistoricoSeeder extends Seeder
         foreach ($fechasObjetivo as $i => $fecha) {
             $clienteIdx = $i % $numClientes;
             $cliente = $clientes[$clienteIdx];
+            $fechaCarbon = Carbon::parse($fecha);
+
+            // ── Coherencia con la regla de negocio ──────────────────────────
+            // A un cliente que YA está en mora a esta fecha (cuota vencida sin
+            // pagar) NO se le puede registrar una nueva venta. Reutilizamos la
+            // MISMA verificación que aplica VentaController::store en producción,
+            // evaluada en la fecha de la venta. Así los datos históricos nunca
+            // muestran "compras de más" hechas estando en mora.
+            if ($this->mora->clienteEnMora($cliente->id, $fechaCarbon)) {
+                continue;
+            }
+
             $producto = $productos[mt_rand(0, $numProductos - 1)];
             // Ropa: se compra en cantidades pequeñas (1-3 prendas por venta a crédito).
             $cantidad = mt_rand(1, 3);
@@ -200,7 +218,8 @@ final class DemoHistoricoSeeder extends Seeder
 
             // Perfil de pago por cliente, para tener un mix realista y demostrable:
             //   - Últimos 4 clientes: buenos pagadores → SIEMPRE al día (se les puede vender).
-            //   - Primeros 3 clientes: morosos crónicos → en mora (venta bloqueada).
+            //   - Primeros 3 clientes: morosos → su primera venta entra en mora y, a
+            //     partir de ahí, dejan de recibir ventas (por la regla anterior).
             //   - El resto: comportamiento mixto.
             if ($clienteIdx >= $numClientes - 4) {
                 $patronPago = ($i % 2 === 0) ? 'al_dia' : 'adelantado';

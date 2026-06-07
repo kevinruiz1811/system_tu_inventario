@@ -947,13 +947,13 @@ const VentasGestion = () => {
                     if (!result.ok) {
                       Swal.fire({
                         icon: "error",
-                        title: "No se pudo generar la factura",
+                        title: "No se pudo generar el comprobante",
                         text: result.error,
                       });
                     }
                   }}
                 >
-                  Descargar factura
+                  Descargar comprobante
                 </Button>
                 <Button
                   variant="outlined"

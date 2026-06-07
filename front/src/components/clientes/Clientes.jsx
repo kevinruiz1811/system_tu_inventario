@@ -44,6 +44,8 @@ const defaultCliente = {
   referencia_nombre: "",
   referencia_telefono: "",
   referencia_relacion: "",
+  autorizacion_datos: false,
+  referencia_autoriza: false,
 };
 
 const ClientesGestion = () => {
@@ -165,10 +167,19 @@ const ClientesGestion = () => {
       });
       return false;
     }
+    // Habeas Data: al crear, ambas autorizaciones son obligatorias (auditoría 3.1).
+    if (requireReferencia && (!form.autorizacion_datos || !form.referencia_autoriza)) {
+      Swal.fire({
+        icon: "warning",
+        title: "Falta la autorización de datos",
+        text: "Debes marcar la autorización de tratamiento de datos del cliente y de la persona de referencia.",
+      });
+      return false;
+    }
     return true;
   };
 
-  const buildPayload = () => ({
+  const buildPayload = ({ incluirConsentimiento = false } = {}) => ({
     nombre: form.nombre,
     documento: form.documento,
     telefono: form.telefono || null,
@@ -180,6 +191,12 @@ const ClientesGestion = () => {
     referencia_nombre: form.referencia_nombre || null,
     referencia_telefono: form.referencia_telefono || null,
     referencia_relacion: form.referencia_relacion || null,
+    ...(incluirConsentimiento
+      ? {
+          autorizacion_datos: Boolean(form.autorizacion_datos),
+          referencia_autoriza: Boolean(form.referencia_autoriza),
+        }
+      : {}),
   });
 
   const handleOpenRegistrar = () => {
@@ -192,7 +209,7 @@ const ClientesGestion = () => {
     if (!validate({ requireReferencia: true })) return;
     setSaving(true);
     try {
-      const created = await api.post("/clientes", buildPayload());
+      const created = await api.post("/clientes", buildPayload({ incluirConsentimiento: true }));
       setItems((prev) => [created, ...prev]);
       setOpenRegistrar(false);
       setForm(defaultCliente);
@@ -336,12 +353,14 @@ const ClientesGestion = () => {
                           color="primary"
                           onClick={() => navigate(`/clientes/${c.id}`)}
                           title="Ver detalle, ventas y cartera"
+                          aria-label={`Ver detalle de ${c.nombre}`}
                         >
                           <VisibilityIcon />
                         </IconButton>
                         <IconButton
                           color="secondary"
                           onClick={() => handleOpenEditar(c)}
+                          aria-label={`Editar ${c.nombre}`}
                         >
                           <EditIcon />
                         </IconButton>
@@ -351,6 +370,7 @@ const ClientesGestion = () => {
                               color="error"
                               onClick={() => handleDelete(c)}
                               disabled={saving}
+                              aria-label={`Eliminar ${c.nombre}`}
                             >
                               <DeleteIcon />
                             </IconButton>
@@ -399,6 +419,7 @@ const ClientesGestion = () => {
             setField={setField}
             preview={preview}
             previewLoading={previewLoading}
+            requiereConsentimiento
           />
         </DialogContent>
         <DialogActions>

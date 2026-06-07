@@ -66,13 +66,13 @@ const tickMoney = (v) => {
   return String(v);
 };
 
-function TooltipMonto({ active, payload, label }) {
+function TooltipMonto({ active, payload, label, units = false }) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload;
-  // Preferimos el valor de la serie que se está renderizando (dataKey) y caemos
-  // a los nombres de campo conocidos. Incluye `cobrado` (ganancia por mes) y
-  // `valor` (top productos), que antes faltaban y mostraban "undefined".
-  const val =
+  // Tomamos el valor de la serie que se está renderizando (dataKey) y caemos
+  // a los nombres de campo conocidos. El formato (moneda vs. unidades) lo decide
+  // de forma explícita la prop `units` que envía cada gráfica, no una heurística.
+  const raw =
     row[payload[0].dataKey] ??
     row.value ??
     row.total ??
@@ -81,17 +81,16 @@ function TooltipMonto({ active, payload, label }) {
     row.compras ??
     row.abonos ??
     row.cobrado ??
-    row.valor;
-  const isUnits =
-    (row.unidades != null && payload[0].dataKey === "unidades") ||
-    row.value === row.unidades;
+    row.valor ??
+    0;
+  const val = Number(raw) || 0;
   return (
     <Paper elevation={3} sx={{ px: 1.5, py: 1 }}>
       <Typography variant="caption" color="text.secondary" display="block">
         {label ?? row.name ?? row.mes ?? row.nombre ?? row.categoria}
       </Typography>
       <Typography variant="body2" fontWeight={600}>
-        {isUnits ? `${val} uds.` : formatMoney(val)}
+        {units ? `${val.toLocaleString("es-CO")} uds.` : formatMoney(val)}
       </Typography>
     </Paper>
   );
@@ -316,15 +315,20 @@ const ReportsContent = () => {
   );
 
   // Ganancia cobrada que cae en el periodo (la serie por_mes ya viene del back).
+  // Solo se muestran los años que tienen ventas (aniosDisponibles), de modo que el
+  // rango amplio que devuelve el back no arrastre meses de años sin información (p. ej. 2024).
   const gananciaPorMesPeriodo = useMemo(() => {
     const serie = ganancia?.por_mes ?? [];
+    const aniosConDatos = new Set(aniosDisponibles);
     return serie.filter((m) => {
       const mes = String(m.mes || "");
-      if (filtroAnio !== "todos" && mes.slice(0, 4) !== filtroAnio) return false;
+      const anio = mes.slice(0, 4);
+      if (aniosConDatos.size > 0 && !aniosConDatos.has(anio)) return false;
+      if (filtroAnio !== "todos" && anio !== filtroAnio) return false;
       if (filtroMes !== "todos" && mes.slice(5, 7) !== filtroMes) return false;
       return true;
     });
-  }, [ganancia, filtroAnio, filtroMes]);
+  }, [ganancia, filtroAnio, filtroMes, aniosDisponibles]);
 
   const gananciaCobradaPeriodo = useMemo(
     () => gananciaPorMesPeriodo.reduce((s, m) => s + (Number(m.cobrado) || 0), 0),
@@ -720,7 +724,7 @@ const ReportsContent = () => {
                   height={70}
                 />
                 <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                <Tooltip content={<TooltipMonto />} />
+                <Tooltip content={<TooltipMonto units />} />
                 <Bar dataKey="unidades" name="Unidades" fill="#2e7d32" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -754,7 +758,7 @@ const ReportsContent = () => {
                     <Cell key={i} fill={entry.color || CHART_COLORS[i % CHART_COLORS.length]} />
                   ))}
                 </Pie>
-                <Tooltip content={<TooltipMonto />} />
+                <Tooltip content={<TooltipMonto units />} />
               </PieChart>
             </ResponsiveContainer>
           )}

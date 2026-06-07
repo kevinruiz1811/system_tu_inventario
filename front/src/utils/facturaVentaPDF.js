@@ -69,7 +69,7 @@ export function generarFacturaVentaPDF(venta, cliente) {
 
   doc.setFontSize(14);
   doc.setFont("helvetica", "bold");
-  doc.text("FACTURA", pageWidth - margin, 38, { align: "right" });
+  doc.text("COMPROBANTE DE VENTA", pageWidth - margin, 38, { align: "right" });
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
   doc.text(`No. ${venta.numero_factura}`, pageWidth - margin, 54, { align: "right" });
@@ -251,6 +251,27 @@ export function generarFacturaVentaPDF(venta, cliente) {
     });
   }
 
+  // ───────────── aviso DIAN (auditoría 3.3) ─────────────
+  cursorY = (doc.lastAutoTable?.finalY || cursorY) + 20;
+  if (cursorY > 700) {
+    doc.addPage();
+    cursorY = 60;
+  }
+  doc.setDrawColor(...COLORS.divider);
+  doc.setFillColor(255, 248, 240);
+  doc.roundedRect(margin, cursorY, pageWidth - margin * 2, 36, 5, 5, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.setTextColor(...COLORS.warning);
+  doc.text("ESTE DOCUMENTO NO ES UNA FACTURA ELECTRÓNICA DIAN", margin + 10, cursorY + 15);
+  doc.setFont("helvetica", "normal");
+  doc.setTextColor(...COLORS.muted);
+  doc.text(
+    "Es un comprobante interno de venta, sin validez fiscal ante la DIAN.",
+    margin + 10,
+    cursorY + 27,
+  );
+
   // ───────────── footer + número de página ─────────────
   const pageCount = doc.internal.getNumberOfPages();
   for (let i = 1; i <= pageCount; i++) {
@@ -258,7 +279,7 @@ export function generarFacturaVentaPDF(venta, cliente) {
     doc.setFontSize(8);
     doc.setTextColor(...COLORS.muted);
     doc.text(
-      `Documento equivalente · uso interno · ${venta.numero_factura}   ·   Página ${i} de ${pageCount}`,
+      `Comprobante interno de venta (no es factura DIAN) · ${venta.numero_factura}   ·   Página ${i} de ${pageCount}`,
       pageWidth / 2,
       doc.internal.pageSize.getHeight() - 20,
       { align: "center" },

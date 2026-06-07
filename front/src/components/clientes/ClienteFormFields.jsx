@@ -11,6 +11,9 @@ import {
   Skeleton,
   Stack,
   Divider,
+  Checkbox,
+  FormControlLabel,
+  Alert,
 } from "@mui/material";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import { formatMoney } from "../../utils/ventasFinance";
@@ -34,6 +37,7 @@ export default function ClienteFormFields({
   preview,
   previewLoading,
   referenciaOpcional = false,
+  requiereConsentimiento = false,
 }) {
   const SectionTitle = ({ children }) => (
     <Typography
@@ -230,6 +234,38 @@ export default function ClienteFormFields({
           </FormControl>
         </Stack>
       </Stack>
+
+      {requiereConsentimiento && (
+        <>
+          <Divider sx={{ my: 2 }} />
+          <SectionTitle>Autorización de tratamiento de datos (Ley 1581 de 2012)</SectionTitle>
+          <Alert severity="info" sx={{ mb: 1 }}>
+            Estos datos se almacenan cifrados y se usan solo para gestionar el crédito. Consulta la{" "}
+            <a href="/privacidad" target="_blank" rel="noopener noreferrer">
+              Política de Tratamiento de Datos
+            </a>
+            .
+          </Alert>
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={Boolean(form.autorizacion_datos)}
+                onChange={(e) => setField("autorizacion_datos", e.target.checked)}
+              />
+            }
+            label="El cliente autoriza, de forma previa, expresa e informada, el tratamiento de sus datos personales."
+          />
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={Boolean(form.referencia_autoriza)}
+                onChange={(e) => setField("referencia_autoriza", e.target.checked)}
+              />
+            }
+            label="La persona de referencia autorizó que se registren sus datos de contacto."
+          />
+        </>
+      )}
     </Box>
   );
 }

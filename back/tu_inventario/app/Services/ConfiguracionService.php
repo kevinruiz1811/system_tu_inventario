@@ -30,6 +30,7 @@ final class ConfiguracionService
         'tasa_interes_ea' => '0.24',   // 24% E.A. de financiación (bajo el techo de usura)
         'tasa_mora_ea' => '0.2879',    // tasa de mora E.A. (no puede superar la usura)
         'tasa_usura_ea' => '0.2879',   // TECHO legal vigente (consumo y ordinario). Actualizar mensual.
+        'tasa_usura_vigencia' => '2026-06-30', // fecha hasta la que el techo es válido (auditoría 3.2)
         'cupo_porcentaje_ingreso' => '0.30', // 30% del ingreso = capacidad de pago mensual
         'cupo_numero_cuotas_max' => '12',
         'factura_prefijo' => 'FAC',

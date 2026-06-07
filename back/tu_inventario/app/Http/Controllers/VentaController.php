@@ -86,6 +86,18 @@ final class VentaController extends Controller
         // esta venta conserva la tasa con la que se firmó.
         $tasaEa = $this->financiamiento->tasaEaConfigurada();
 
+        // Guardarail legal (auditoría 3.2): el techo de usura debe estar VIGENTE.
+        // Si nadie lo actualizó este mes, se bloquean las ventas para no arriesgar
+        // cobrar por encima del nuevo tope (delito de usura, art. 305 C.P.).
+        if (!$this->financiamiento->usuraVigente()) {
+            return $this->error422(
+                'El techo de usura está vencido (vigencia: ' . ($this->financiamiento->usuraVigenciaFecha() ?? 'no definida')
+                . '). Actualiza "tasa_usura_ea" y "tasa_usura_vigencia" en Configuración con la certificación '
+                . 'del mes de la Superfinanciera antes de registrar ventas.',
+                ['tasa_usura_vigencia'],
+            );
+        }
+
         // Guardarail legal: la tasa nunca puede superar el techo de usura vigente.
         if (!$this->financiamiento->respetaUsura($tasaEa)) {
             $usura = $this->financiamiento->tasaUsuraEa();
