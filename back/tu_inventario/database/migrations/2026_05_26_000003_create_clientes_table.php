@@ -15,6 +15,8 @@ return new class extends Migration
             $table->string('telefono', 50)->nullable();
             $table->string('direccion')->nullable();
             $table->decimal('cupo_credito', 12, 2)->default(0);
+            $table->decimal('latitud', 10, 7)->nullable();
+            $table->decimal('longitud', 10, 7)->nullable();
             $table->timestamps();
         });
     }

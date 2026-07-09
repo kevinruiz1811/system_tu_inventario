@@ -20,6 +20,8 @@ class ClienteController extends Controller
             'telefono' => 'nullable|string|max:50',
             'direccion' => 'nullable|string|max:255',
             'cupo_credito' => 'required|numeric|min:0',
+            'latitud' => 'nullable|numeric',
+            'longitud' => 'nullable|numeric',
         ]);
 
         $cliente = Cliente::create($data);
@@ -42,6 +44,8 @@ class ClienteController extends Controller
             'telefono' => 'nullable|string|max:50',
             'direccion' => 'nullable|string|max:255',
             'cupo_credito' => 'required|numeric|min:0',
+            'latitud' => 'nullable|numeric',
+            'longitud' => 'nullable|numeric',
         ]);
 
         $cliente->update($data);

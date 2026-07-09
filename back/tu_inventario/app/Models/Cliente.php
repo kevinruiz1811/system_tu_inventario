@@ -15,6 +15,8 @@ class Cliente extends Model
         'telefono',
         'direccion',
         'cupo_credito',
+        'latitud',
+        'longitud',
     ];
 
     protected function casts(): array
