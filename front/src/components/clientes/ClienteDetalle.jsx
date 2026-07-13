@@ -694,7 +694,6 @@ function ClienteDetalleContent() {
           Estado de cuenta (PDF)
         </Button>
       </Stack>
-
       <Box
         sx={{
           display: "grid",

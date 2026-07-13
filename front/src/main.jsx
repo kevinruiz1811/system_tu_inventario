@@ -6,6 +6,8 @@ import "./index.css";
 import App from "./App.jsx";
 import theme from "./theme.js";
 
+import "leaflet/dist/leaflet.css";
+
 createRoot(document.getElementById("root")).render(
   <StrictMode>
     <ThemeProvider theme={theme}>

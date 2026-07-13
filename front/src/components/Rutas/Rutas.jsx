@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import { api } from "../../utils/api";
 import Swal from "sweetalert2";
+import MapaRuta from "./MapaRuta";
 
 export default function Rutas() {
   const [rutas, setRutas] = useState([]);
@@ -58,6 +59,7 @@ export default function Rutas() {
 
   return (
     <Box p={3} sx={{ background: "#f5f7fb", minHeight: "100vh" }}>
+      <MapaRuta clientes={filtered} />
       {/* HEADER */}
       <Typography variant="h4" fontWeight="bold" mb={2}>
         Ruta de Cobro
