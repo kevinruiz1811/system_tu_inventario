@@ -17,7 +17,7 @@ import { SIDEBAR_WIDTH } from "./Sidebar";
 import { api, clearAuth } from "../../utils/api";
 
 const titles = {
-  "/home": "Dashboard",
+  "/home": "Tablero de control",
   "/inventario": "Inventario",
   "/clientes": "Clientes",
   "/ventas": "Ventas a crédito",

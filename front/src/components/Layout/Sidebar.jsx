@@ -25,7 +25,7 @@ import RouteIcon from "@mui/icons-material/Route";
 export const SIDEBAR_WIDTH = 248;
 
 const navItems = [
-  { text: "Dashboard", to: "/home", icon: <DashboardIcon /> },
+  { text: "Tablero de control", to: "/home", icon: <DashboardIcon /> },
   { text: "Inventario", to: "/inventario", icon: <Inventory2Icon /> },
   { text: "Clientes", to: "/clientes", icon: <PersonAddAlt1Icon /> },
   { text: "Ventas a crédito", to: "/ventas", icon: <PointOfSaleIcon /> },

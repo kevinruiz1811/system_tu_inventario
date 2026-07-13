@@ -179,6 +179,21 @@ export default function Login() {
               {loading ? <CircularProgress size={24} /> : "Ingresar"}
             </Button>
             <Copyright />
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              align="center"
+              display="block"
+              sx={{ mt: 1 }}
+            >
+              <a href="/privacidad" style={{ color: "inherit" }}>
+                Política de privacidad
+              </a>
+              {"  ·  "}
+              <a href="/terminos" style={{ color: "inherit" }}>
+                Términos y condiciones
+              </a>
+            </Typography>
           </Box>
         </Box>
       </Container>

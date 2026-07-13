@@ -28,8 +28,10 @@ import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import { Chip, Stack, Tooltip } from "@mui/material";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import ExistenciasResumen from "../existencias/ExistenciasResumen";
+import InventarioEstadisticas from "../inventario/InventarioEstadisticas";
 import Swal from "sweetalert2";
 import { api, extractValidationMessage } from "../../utils/api";
+import { formatMoney } from "../../utils/ventasFinance";
 
 const defaultProduct = {
   id: null,
@@ -262,6 +264,7 @@ export const ProductsGestion = () => {
   return (
     <Box p={{ xs: 2, sm: 4 }}>
       <ExistenciasResumen stockList={productos} />
+      <InventarioEstadisticas />
       <Box
         display="flex"
         justifyContent="space-between"
@@ -323,7 +326,7 @@ export const ProductsGestion = () => {
                             <span>{producto.cantidad}</span>
                           </Stack>
                         </TableCell>
-                        <TableCell align="right">{producto.precio}</TableCell>
+                        <TableCell align="right">{formatMoney(producto.precio)}</TableCell>
                         <TableCell>
                           <Chip
                             size="small"
@@ -452,7 +455,7 @@ export const ProductsGestion = () => {
           <Typography><b>Código:</b> {formProduct.codigo}</Typography>
           <Typography><b>Categoría:</b> {formProduct.categoria}</Typography>
           <Typography><b>Cantidad:</b> {formProduct.cantidad}</Typography>
-          <Typography><b>Precio:</b> {formProduct.precio}</Typography>
+          <Typography><b>Precio:</b> {formatMoney(formProduct.precio)}</Typography>
           <Typography><b>Stock mínimo:</b> {formProduct.stock_minimo || "—"}</Typography>
         </DialogContent>
         <DialogActions>

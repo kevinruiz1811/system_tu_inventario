@@ -40,7 +40,8 @@ class ProductoTest extends TestCase
 
     public function test_crear_producto(): void
     {
-        Sanctum::actingAs(User::factory()->create());
+        // Gestionar el catálogo es acción de Administrador.
+        Sanctum::actingAs(User::factory()->create(['rol' => 'Administrador']));
 
         $response = $this->postJson('/api/productos', [
             'nombre' => 'Jabón',

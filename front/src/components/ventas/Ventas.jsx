@@ -55,10 +55,18 @@ import ItemsEditor, {
   validateItems,
   itemsToPayload,
 } from "./ItemsEditor";
+import CuotasPlanPreview from "./CuotasPlanPreview";
+import CuotasTable from "./CuotasTable";
+import { usePlanPreview } from "./usePlanPreview";
+import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
+import { descargarFacturaVenta } from "../../utils/facturaVentaPDF";
+
+const DEFAULT_NUMERO_CUOTAS = 12;
 
 const defaultCreate = () => ({
   cliente_id: "",
   items: [emptyItem()],
+  numero_cuotas: DEFAULT_NUMERO_CUOTAS,
   abono_inicial: "",
   fecha: todayISO(),
 });
@@ -93,6 +101,18 @@ const VentasGestion = () => {
   const [viewVenta, setViewVenta] = useState(null);
   const [abonoForm, setAbonoForm] = useState({ fecha: todayISO(), monto: "" });
   const [saving, setSaving] = useState(false);
+
+  // Capital del modal de creación: derivado de los items en vivo.
+  const capitalCreate = useMemo(
+    () => totalDesdeItems(createForm.items),
+    [createForm.items],
+  );
+  // Plan de pago que se previsualiza mientras el admin digita.
+  const { plan: planPreview, loading: planLoading } = usePlanPreview(
+    capitalCreate,
+    createForm.numero_cuotas,
+    createForm.fecha,
+  );
 
   const refetchAll = async () => {
     const [vData, cData, pData] = await Promise.all([
@@ -165,6 +185,18 @@ const VentasGestion = () => {
     return { cartera, conSaldo, totalAbonado };
   }, [items]);
 
+  // Clientes con al menos una venta en mora — no se les puede vender (regla del back).
+  const clientesEnMora = useMemo(() => {
+    const set = new Set();
+    for (const v of items) {
+      if (v.tiene_mora) set.add(String(v.cliente_id));
+    }
+    return set;
+  }, [items]);
+
+  const clienteSeleccionadoEnMora =
+    createForm.cliente_id && clientesEnMora.has(String(createForm.cliente_id));
+
   const handleChangePage = (_, newPage) => setPage(newPage);
   const handleChangeRowsPerPage = (e) => {
     setRowsPerPage(+e.target.value);
@@ -226,6 +258,7 @@ const VentasGestion = () => {
       const payload = {
         cliente_id: Number(createForm.cliente_id),
         fecha: createForm.fecha,
+        numero_cuotas: Number(createForm.numero_cuotas) || DEFAULT_NUMERO_CUOTAS,
         abono_inicial: abonoIni > 0 ? abonoIni : 0,
         items: itemsToPayload(createForm.items),
       };
@@ -519,6 +552,8 @@ const VentasGestion = () => {
                         <TableCell>
                           {saldo <= 0 ? (
                             <Chip size="small" label="Pagada" color="success" variant="outlined" />
+                          ) : v.tiene_mora ? (
+                            <Chip size="small" label={`En mora · ${v.dias_mora}d`} color="error" />
                           ) : (
                             <Chip size="small" label="Pendiente" color="warning" variant="outlined" />
                           )}
@@ -599,13 +634,24 @@ const VentasGestion = () => {
               <MenuItem value="">
                 <em>Seleccione un cliente</em>
               </MenuItem>
-              {clientes.map((c) => (
-                <MenuItem key={c.id} value={String(c.id)}>
-                  {c.nombre} — {c.documento}
-                </MenuItem>
-              ))}
+              {clientes.map((c) => {
+                const enMora = clientesEnMora.has(String(c.id));
+                return (
+                  <MenuItem key={c.id} value={String(c.id)} disabled={enMora}>
+                    {c.nombre} — {c.documento}
+                    {enMora ? " · EN MORA" : ""}
+                  </MenuItem>
+                );
+              })}
             </Select>
           </FormControl>
+
+          {clienteSeleccionadoEnMora && (
+            <Alert severity="error" sx={{ mt: 1 }}>
+              Este cliente tiene cuotas en mora. Debe ponerse al día antes de
+              registrar una nueva venta.
+            </Alert>
+          )}
 
           <ItemsEditor
             items={createForm.items}
@@ -615,20 +661,27 @@ const VentasGestion = () => {
             }
           />
 
+          {/* Selector de cuotas + preview del plan en vivo */}
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ mt: 2 }}>
+            <FormControl size="small" sx={{ minWidth: 180 }}>
+              <InputLabel id="numero-cuotas-label">Número de cuotas</InputLabel>
+              <Select
+                labelId="numero-cuotas-label"
+                label="Número de cuotas"
+                value={createForm.numero_cuotas}
+                onChange={(e) =>
+                  setCreateForm({ ...createForm, numero_cuotas: Number(e.target.value) })
+                }
+              >
+                {[1, 3, 6, 9, 12].map((n) => (
+                  <MenuItem key={n} value={n}>
+                    {n} {n === 1 ? "cuota" : "cuotas"}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
             <TextField
-              margin="dense"
-              label="Abono inicial (opcional)"
-              type="number"
-              fullWidth
-              helperText="Puedes dejarlo en 0 y registrar abonos después."
-              value={createForm.abono_inicial}
-              onChange={(e) =>
-                setCreateForm({ ...createForm, abono_inicial: e.target.value })
-              }
-            />
-            <TextField
-              margin="dense"
+              size="small"
               label="Fecha de la venta"
               type="date"
               fullWidth
@@ -637,13 +690,32 @@ const VentasGestion = () => {
               onChange={(e) => setCreateForm({ ...createForm, fecha: e.target.value })}
             />
           </Stack>
+
+          <CuotasPlanPreview plan={planPreview} loading={planLoading} />
+
+          <TextField
+            margin="dense"
+            label="Abono inicial (opcional)"
+            type="number"
+            fullWidth
+            sx={{ mt: 2 }}
+            helperText={
+              planPreview
+                ? `Si pagas algo al firmar. El saldo restante se divide en ${planPreview.numero_cuotas} cuotas.`
+                : "Puedes dejarlo en 0 y registrar abonos después."
+            }
+            value={createForm.abono_inicial}
+            onChange={(e) =>
+              setCreateForm({ ...createForm, abono_inicial: e.target.value })
+            }
+          />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenCreate(false)}>Cancelar</Button>
           <Button
             onClick={handleAdd}
             variant="contained"
-            disabled={clientes.length === 0 || saving}
+            disabled={clientes.length === 0 || saving || clienteSeleccionadoEnMora}
           >
             Guardar
           </Button>
@@ -739,7 +811,15 @@ const VentasGestion = () => {
               </Typography>
               <Stack direction="row" spacing={2} flexWrap="wrap" sx={{ mb: 2 }}>
                 <Typography variant="body2">
-                  <b>Total:</b> {formatMoney(viewVenta.valor_total)}
+                  <b>Capital:</b> {formatMoney(viewVenta.valor_total)}
+                </Typography>
+                {Number(viewVenta.monto_interes_total) > 0 && (
+                  <Typography variant="body2" color="warning.dark">
+                    <b>Interés:</b> {formatMoney(viewVenta.monto_interes_total)}
+                  </Typography>
+                )}
+                <Typography variant="body2">
+                  <b>Total a pagar:</b> {formatMoney(viewVenta.monto_a_pagar)}
                 </Typography>
                 <Typography variant="body2">
                   <b>Abonado:</b> {formatMoney(sumAbonos(viewVenta.abonos))}
@@ -748,9 +828,37 @@ const VentasGestion = () => {
                   <b>Saldo:</b> {formatMoney(getSaldo(viewVenta))}
                 </Typography>
                 <Typography variant="body2">
-                  <b>Fecha venta:</b> {viewVenta.fecha}
+                  <b>Fecha:</b> {viewVenta.fecha}
                 </Typography>
+                {viewVenta.tiene_mora && (
+                  <>
+                    <Chip size="small" color="error" label={`En mora · ${viewVenta.dias_mora}d`} />
+                    <Typography variant="body2" color="error.main" fontWeight={700}>
+                      <b>Interés de mora:</b> {formatMoney(viewVenta.interes_mora)}
+                    </Typography>
+                  </>
+                )}
+                {viewVenta.registrado_por && (
+                  <Typography variant="body2" color="text.secondary">
+                    <b>Registrado por:</b> {viewVenta.registrado_por}
+                  </Typography>
+                )}
               </Stack>
+
+              {/* Plan de cuotas: nuevo en Fase 3+. Las ventas legacy lo verán como "sin plan" */}
+              <Divider sx={{ my: 1 }} />
+              <Typography variant="subtitle2" gutterBottom>
+                Plan de cuotas
+                {viewVenta.numero_cuotas && (
+                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                    ({viewVenta.numero_cuotas} cuotas · tasa{" "}
+                    {(Number(viewVenta.tasa_interes_ea) * 100).toFixed(2)}% E.A.)
+                  </Typography>
+                )}
+              </Typography>
+              <Box sx={{ mb: 2 }}>
+                <CuotasTable cuotas={viewVenta.cuotas} />
+              </Box>
 
               <Divider sx={{ my: 1 }} />
               <Typography variant="subtitle2" gutterBottom>
@@ -809,7 +917,10 @@ const VentasGestion = () => {
                     <ListItem key={a.id} disableGutters>
                       <ListItemText
                         primary={formatMoney(a.monto)}
-                        secondary={a.fecha || "—"}
+                        secondary={
+                          (a.fecha || "—") +
+                          (a.registrado_por ? ` · ${a.registrado_por}` : "")
+                        }
                       />
                     </ListItem>
                   ))}
@@ -825,6 +936,26 @@ const VentasGestion = () => {
                   }}
                 >
                   Registrar abono
+                </Button>
+                <Button
+                  variant="outlined"
+                  color="primary"
+                  startIcon={<PictureAsPdfIcon />}
+                  onClick={async () => {
+                    const cliente = clientes.find(
+                      (c) => String(c.id) === String(viewVenta.cliente_id),
+                    );
+                    const result = await descargarFacturaVenta(viewVenta, cliente);
+                    if (!result.ok) {
+                      Swal.fire({
+                        icon: "error",
+                        title: "No se pudo generar el comprobante",
+                        text: result.error,
+                      });
+                    }
+                  }}
+                >
+                  Descargar comprobante
                 </Button>
                 <Button
                   variant="outlined"
