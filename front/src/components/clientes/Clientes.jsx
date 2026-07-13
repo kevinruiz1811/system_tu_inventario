@@ -51,7 +51,7 @@ const defaultCliente = {
   referencia_autoriza: false,
 };
 
-// 🔥 Obtener ubicación del navegador
+// Obtener ubicación del navegador
 const getLocation = () =>
   new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
@@ -157,7 +157,7 @@ const ClientesGestion = () => {
     setForm((f) => ({ ...f, [key]: value }));
   };
 
-  const validate = ({ requireReferencia }) => {
+  const validate = ({ requireReferencia } = {}) => {
     const requeridos = [
       ["nombre", form.nombre],
       ["documento", form.documento],
@@ -210,27 +210,6 @@ const ClientesGestion = () => {
     cupo_credito: Number(form.cupo_credito),
     latitud: form.latitud,
     longitud: form.longitud,
-  });
-
-  // 🟢 CREAR CLIENTE CON UBICACIÓN
-  const handleAdd = async () => {
-    if (!validate()) return;
-
-    setSaving(true);
-    try {
-      let location = { latitud: null, longitud: null };
-
-      try {
-        location = await getLocation();
-      } catch (e) {
-        console.log("Ubicación no disponible");
-      }
-
-      const created = await api.post("/clientes", {
-        ...buildPayload(),
-        ...location,
-      });
-
     ingreso_base: form.ingreso_base === "" ? null : Number(form.ingreso_base),
     obligaciones_mensuales:
       form.obligaciones_mensuales === "" ? 0 : Number(form.obligaciones_mensuales),
@@ -251,11 +230,25 @@ const ClientesGestion = () => {
     setOpenRegistrar(true);
   };
 
+  // 🟢 CREAR CLIENTE CON UBICACIÓN
   const handleAdd = async () => {
     if (!validate({ requireReferencia: true })) return;
+
     setSaving(true);
     try {
-      const created = await api.post("/clientes", buildPayload({ incluirConsentimiento: true }));
+      let location = { latitud: null, longitud: null };
+
+      try {
+        location = await getLocation();
+      } catch (e) {
+        console.log("Ubicación no disponible");
+      }
+
+      const created = await api.post("/clientes", {
+        ...buildPayload({ incluirConsentimiento: true }),
+        ...location,
+      });
+
       setItems((prev) => [created, ...prev]);
       setOpenRegistrar(false);
       setForm(defaultCliente);
@@ -281,6 +274,7 @@ const ClientesGestion = () => {
 
   const handleEdit = async () => {
     if (!validate({ requireReferencia: false })) return;
+
     setSaving(true);
     try {
       const updated = await api.put(`/clientes/${selectedId}`, buildPayload());
@@ -321,41 +315,6 @@ const ClientesGestion = () => {
     }
   };
 
-  const handleEdit = async () => {
-    if (!validate()) return;
-
-    setSaving(true);
-    try {
-      const updated = await api.put(`/clientes/${selectedId}`, buildPayload());
-
-      setItems((prev) =>
-        prev.map((c) => (c.id === selectedId ? updated : c))
-      );
-
-      setOpenEditar(false);
-      setSelectedId(null);
-      setForm(defaultCliente);
-    } catch (err) {
-      Swal.fire({
-        icon: "error",
-        title: "No se pudo actualizar",
-        text: extractValidationMessage(err),
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Box p={4}>
-      <Box display="flex" justifyContent="space-between" mb={2}>
-        <Button
-          variant="contained"
-          onClick={() => {
-            setForm(defaultCliente);
-            setOpen(true);
-          }}
-        >
   return (
     <Box p={4}>
       <Box
@@ -387,7 +346,6 @@ const ClientesGestion = () => {
               <TableCell>Documento</TableCell>
               <TableCell>Teléfono</TableCell>
               <TableCell>Dirección</TableCell>
-              <TableCell>Cupo</TableCell>
               <TableCell>Cupo crédito</TableCell>
               <TableCell>Ingreso base</TableCell>
               <TableCell align="right">Acciones</TableCell>
@@ -398,7 +356,7 @@ const ClientesGestion = () => {
             {loading
               ? Array.from({ length: 5 }).map((_, i) => (
                   <TableRow key={i}>
-                    <TableCell colSpan={6}>
+                    <TableCell colSpan={7}>
                       <Skeleton />
                     </TableCell>
                   </TableRow>
@@ -409,13 +367,8 @@ const ClientesGestion = () => {
                     <TableRow key={c.id}>
                       <TableCell>{c.nombre}</TableCell>
                       <TableCell>{c.documento}</TableCell>
-                      <TableCell>{c.telefono}</TableCell>
-                      <TableCell>{c.direccion}</TableCell>
-                      <TableCell>{c.cupo_credito}</TableCell>
-
-                      <TableCell align="right">
-                        <IconButton onClick={() => navigate(`/clientes/${c.id}`)}>
                       <TableCell>{c.telefono || "—"}</TableCell>
+                      <TableCell>{c.direccion}</TableCell>
                       <TableCell>{formatMoney(c.cupo_credito)}</TableCell>
                       <TableCell>
                         {c.ingreso_base != null && c.ingreso_base !== ""
@@ -433,29 +386,13 @@ const ClientesGestion = () => {
                         </IconButton>
 
                         <IconButton
-                          onClick={() => {
-                            setForm(c);
-                            setSelectedId(c.id);
-                            setOpenEditar(true);
-                          }}
-                        >
-                          <EditIcon />
-                        </IconButton>
-
-                        <Tooltip title="Eliminar">
-                          <IconButton
-                            onClick={() => handleDelete(c)}
-                            disabled={saving}
-                            color="error"
-                          >
-                            <DeleteIcon />
-                          </IconButton>
                           color="secondary"
                           onClick={() => handleOpenEditar(c)}
                           aria-label={`Editar ${c.nombre}`}
                         >
                           <EditIcon />
                         </IconButton>
+
                         <Tooltip title="Eliminar cliente (y sus ventas)">
                           <span>
                             <IconButton
@@ -474,20 +411,6 @@ const ClientesGestion = () => {
           </TableBody>
         </Table>
       </TableContainer>
-
-      {/* CREAR */}
-      <Dialog open={open} onClose={() => setOpen(false)}>
-        <DialogTitle>Nuevo cliente</DialogTitle>
-        <DialogContent>
-          <TextField name="nombre" label="Nombre" fullWidth onChange={handleFormChange} />
-          <TextField name="documento" label="Documento" fullWidth onChange={handleFormChange} />
-          <TextField name="telefono" label="Teléfono" fullWidth onChange={handleFormChange} />
-          <TextField name="direccion" label="Dirección" fullWidth onChange={handleFormChange} />
-          <TextField name="cupo_credito" label="Cupo" type="number" fullWidth onChange={handleFormChange} />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpen(false)}>Cancelar</Button>
-          <Button onClick={handleAdd} variant="contained">
 
       <Box display="flex" justifyContent="flex-end" alignItems="center">
         <IconButton onClick={handleFirst} disabled={page === 0} aria-label="first page">
@@ -512,6 +435,7 @@ const ClientesGestion = () => {
         </IconButton>
       </Box>
 
+      {/* CREAR */}
       <Dialog
         open={openRegistrar}
         onClose={() => setOpenRegistrar(false)}
@@ -537,14 +461,6 @@ const ClientesGestion = () => {
       </Dialog>
 
       {/* EDITAR */}
-      <Dialog open={openEditar} onClose={() => setOpenEditar(false)}>
-        <DialogTitle>Editar cliente</DialogTitle>
-        <DialogContent>
-          <TextField name="nombre" value={form.nombre} onChange={handleFormChange} fullWidth />
-          <TextField name="documento" value={form.documento} onChange={handleFormChange} fullWidth />
-          <TextField name="telefono" value={form.telefono} onChange={handleFormChange} fullWidth />
-          <TextField name="direccion" value={form.direccion} onChange={handleFormChange} fullWidth />
-          <TextField name="cupo_credito" value={form.cupo_credito} onChange={handleFormChange} fullWidth />
       <Dialog
         open={openEditar}
         onClose={() => setOpenEditar(false)}
@@ -563,7 +479,7 @@ const ClientesGestion = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenEditar(false)}>Cancelar</Button>
-          <Button onClick={handleEdit} variant="contained">
+          <Button onClick={handleEdit} variant="contained" disabled={saving}>
             Guardar
           </Button>
         </DialogActions>
