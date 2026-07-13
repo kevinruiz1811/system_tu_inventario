@@ -25,6 +25,8 @@ class Cliente extends Model
         'telefono',
         'direccion',
         'cupo_credito',
+        'latitud',
+        'longitud',
         'ingreso_base',
         'obligaciones_mensuales',
         'referencia_nombre',

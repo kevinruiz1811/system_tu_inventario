@@ -15,6 +15,7 @@ import Users from "./components/Users/Users";
 import Clientes from "./components/clientes/Clientes";
 import ClienteDetalle from "./components/clientes/ClienteDetalle";
 import Ventas from "./components/ventas/Ventas";
+import Rutas from "./components/Rutas/Rutas";
 import { PoliticaPrivacidad, Terminos } from "./components/legal/LegalDocs";
 import { getToken } from "./utils/api";
 
@@ -107,6 +108,14 @@ function App() {
           element={
             <ProtectedRoute>
               <Ventas />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/rutas"
+          element={
+            <ProtectedRoute>
+              <Rutas />
             </ProtectedRoute>
           }
         />

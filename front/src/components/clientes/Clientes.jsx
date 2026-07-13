@@ -18,13 +18,13 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Tooltip,
 } from "@mui/material";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
 import FirstPageIcon from "@mui/icons-material/FirstPage";
 import LastPageIcon from "@mui/icons-material/LastPage";
-import { Tooltip } from "@mui/material";
 import BoxAdmin from "../BoxAdmin/BoxAdmin";
 import Swal from "sweetalert2";
 import { useNavigate } from "react-router-dom";
@@ -40,6 +40,8 @@ const defaultCliente = {
   telefono: "",
   direccion: "",
   cupo_credito: "",
+  latitud: "",
+  longitud: "",
   ingreso_base: "",
   obligaciones_mensuales: "",
   referencia_nombre: "",
@@ -48,6 +50,25 @@ const defaultCliente = {
   autorizacion_datos: false,
   referencia_autoriza: false,
 };
+
+// 🔥 Obtener ubicación del navegador
+const getLocation = () =>
+  new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      return reject("Geolocalización no soportada");
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          latitud: pos.coords.latitude,
+          longitud: pos.coords.longitude,
+        });
+      },
+      (err) => reject(err),
+      { enableHighAccuracy: true, timeout: 5000 }
+    );
+  });
 
 const ClientesGestion = () => {
   const navigate = useNavigate();
@@ -110,8 +131,8 @@ const ClientesGestion = () => {
           String(c.nombre).toLowerCase().includes(searchTerm) ||
           String(c.documento).toLowerCase().includes(searchTerm) ||
           String(c.telefono).toLowerCase().includes(searchTerm) ||
-          String(c.direccion).toLowerCase().includes(searchTerm),
-      ),
+          String(c.direccion).toLowerCase().includes(searchTerm)
+      )
     );
     setPage(0);
   }, [searchTerm, items]);
@@ -121,6 +142,7 @@ const ClientesGestion = () => {
     setRowsPerPage(+e.target.value);
     setPage(0);
   };
+
   const handleFirst = () => setPage(0);
   const handleLast = () =>
     setPage(Math.max(0, Math.ceil(filtered.length / rowsPerPage) - 1));
@@ -186,6 +208,29 @@ const ClientesGestion = () => {
     telefono: form.telefono || null,
     direccion: form.direccion || null,
     cupo_credito: Number(form.cupo_credito),
+    latitud: form.latitud,
+    longitud: form.longitud,
+  });
+
+  // 🟢 CREAR CLIENTE CON UBICACIÓN
+  const handleAdd = async () => {
+    if (!validate()) return;
+
+    setSaving(true);
+    try {
+      let location = { latitud: null, longitud: null };
+
+      try {
+        location = await getLocation();
+      } catch (e) {
+        console.log("Ubicación no disponible");
+      }
+
+      const created = await api.post("/clientes", {
+        ...buildPayload(),
+        ...location,
+      });
+
     ingreso_base: form.ingreso_base === "" ? null : Number(form.ingreso_base),
     obligaciones_mensuales:
       form.obligaciones_mensuales === "" ? 0 : Number(form.obligaciones_mensuales),
@@ -261,32 +306,39 @@ const ClientesGestion = () => {
     const ok = await Swal.fire({
       icon: "warning",
       title: "¿Eliminar cliente?",
-      html:
-        `Se eliminará <b>${cliente.nombre}</b> y <b>también todas sus ventas y abonos</b>. ` +
-        `El stock de los productos vendidos <b>NO se devuelve</b> al inventario.<br/><br/>` +
-        `Esta acción no se puede deshacer.`,
+      text: `Se eliminará ${cliente.nombre}`,
       showCancelButton: true,
-      confirmButtonText: "Sí, eliminar todo",
-      cancelButtonText: "Cancelar",
-      confirmButtonColor: "#d33",
+      confirmButtonText: "Sí, eliminar",
     });
     if (!ok.isConfirmed) return;
+
     setSaving(true);
     try {
       await api.del(`/clientes/${cliente.id}`);
       setItems((prev) => prev.filter((c) => c.id !== cliente.id));
-      Swal.fire({
-        icon: "success",
-        title: "Cliente eliminado",
-        toast: true,
-        position: "top-end",
-        timer: 2200,
-        showConfirmButton: false,
-      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEdit = async () => {
+    if (!validate()) return;
+
+    setSaving(true);
+    try {
+      const updated = await api.put(`/clientes/${selectedId}`, buildPayload());
+
+      setItems((prev) =>
+        prev.map((c) => (c.id === selectedId ? updated : c))
+      );
+
+      setOpenEditar(false);
+      setSelectedId(null);
+      setForm(defaultCliente);
     } catch (err) {
       Swal.fire({
         icon: "error",
-        title: "No se pudo eliminar",
+        title: "No se pudo actualizar",
         text: extractValidationMessage(err),
       });
     } finally {
@@ -294,6 +346,16 @@ const ClientesGestion = () => {
     }
   };
 
+  return (
+    <Box p={4}>
+      <Box display="flex" justifyContent="space-between" mb={2}>
+        <Button
+          variant="contained"
+          onClick={() => {
+            setForm(defaultCliente);
+            setOpen(true);
+          }}
+        >
   return (
     <Box p={4}>
       <Box
@@ -307,14 +369,12 @@ const ClientesGestion = () => {
         <Button variant="contained" color="primary" onClick={handleOpenRegistrar}>
           Registrar cliente
         </Button>
-        <Typography variant="h4" component="h1">
-          Clientes
-        </Typography>
+
+        <Typography variant="h4">Clientes</Typography>
+
         <TextField
-          variant="outlined"
           size="small"
-          placeholder="Buscar por nombre, documento, teléfono…"
-          value={searchTerm}
+          placeholder="Buscar..."
           onChange={(e) => setSearchTerm(e.target.value.toLowerCase())}
         />
       </Box>
@@ -326,11 +386,14 @@ const ClientesGestion = () => {
               <TableCell>Nombre</TableCell>
               <TableCell>Documento</TableCell>
               <TableCell>Teléfono</TableCell>
+              <TableCell>Dirección</TableCell>
+              <TableCell>Cupo</TableCell>
               <TableCell>Cupo crédito</TableCell>
               <TableCell>Ingreso base</TableCell>
               <TableCell align="right">Acciones</TableCell>
             </TableRow>
           </TableHead>
+
           <TableBody>
             {loading
               ? Array.from({ length: 5 }).map((_, i) => (
@@ -346,6 +409,12 @@ const ClientesGestion = () => {
                     <TableRow key={c.id}>
                       <TableCell>{c.nombre}</TableCell>
                       <TableCell>{c.documento}</TableCell>
+                      <TableCell>{c.telefono}</TableCell>
+                      <TableCell>{c.direccion}</TableCell>
+                      <TableCell>{c.cupo_credito}</TableCell>
+
+                      <TableCell align="right">
+                        <IconButton onClick={() => navigate(`/clientes/${c.id}`)}>
                       <TableCell>{c.telefono || "—"}</TableCell>
                       <TableCell>{formatMoney(c.cupo_credito)}</TableCell>
                       <TableCell>
@@ -362,7 +431,25 @@ const ClientesGestion = () => {
                         >
                           <VisibilityIcon />
                         </IconButton>
+
                         <IconButton
+                          onClick={() => {
+                            setForm(c);
+                            setSelectedId(c.id);
+                            setOpenEditar(true);
+                          }}
+                        >
+                          <EditIcon />
+                        </IconButton>
+
+                        <Tooltip title="Eliminar">
+                          <IconButton
+                            onClick={() => handleDelete(c)}
+                            disabled={saving}
+                            color="error"
+                          >
+                            <DeleteIcon />
+                          </IconButton>
                           color="secondary"
                           onClick={() => handleOpenEditar(c)}
                           aria-label={`Editar ${c.nombre}`}
@@ -387,6 +474,20 @@ const ClientesGestion = () => {
           </TableBody>
         </Table>
       </TableContainer>
+
+      {/* CREAR */}
+      <Dialog open={open} onClose={() => setOpen(false)}>
+        <DialogTitle>Nuevo cliente</DialogTitle>
+        <DialogContent>
+          <TextField name="nombre" label="Nombre" fullWidth onChange={handleFormChange} />
+          <TextField name="documento" label="Documento" fullWidth onChange={handleFormChange} />
+          <TextField name="telefono" label="Teléfono" fullWidth onChange={handleFormChange} />
+          <TextField name="direccion" label="Dirección" fullWidth onChange={handleFormChange} />
+          <TextField name="cupo_credito" label="Cupo" type="number" fullWidth onChange={handleFormChange} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpen(false)}>Cancelar</Button>
+          <Button onClick={handleAdd} variant="contained">
 
       <Box display="flex" justifyContent="flex-end" alignItems="center">
         <IconButton onClick={handleFirst} disabled={page === 0} aria-label="first page">
@@ -435,6 +536,15 @@ const ClientesGestion = () => {
         </DialogActions>
       </Dialog>
 
+      {/* EDITAR */}
+      <Dialog open={openEditar} onClose={() => setOpenEditar(false)}>
+        <DialogTitle>Editar cliente</DialogTitle>
+        <DialogContent>
+          <TextField name="nombre" value={form.nombre} onChange={handleFormChange} fullWidth />
+          <TextField name="documento" value={form.documento} onChange={handleFormChange} fullWidth />
+          <TextField name="telefono" value={form.telefono} onChange={handleFormChange} fullWidth />
+          <TextField name="direccion" value={form.direccion} onChange={handleFormChange} fullWidth />
+          <TextField name="cupo_credito" value={form.cupo_credito} onChange={handleFormChange} fullWidth />
       <Dialog
         open={openEditar}
         onClose={() => setOpenEditar(false)}
@@ -453,8 +563,8 @@ const ClientesGestion = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenEditar(false)}>Cancelar</Button>
-          <Button onClick={handleEdit} variant="contained" color="primary" disabled={saving}>
-            Guardar cambios
+          <Button onClick={handleEdit} variant="contained">
+            Guardar
           </Button>
         </DialogActions>
       </Dialog>

@@ -20,6 +20,7 @@ import LogoutIcon from "@mui/icons-material/Logout";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Logo from "../../assets/SurtiHogarAzul.png";
 import { api, clearAuth } from "../../utils/api";
+import RouteIcon from "@mui/icons-material/Route";
 
 export const SIDEBAR_WIDTH = 248;
 
@@ -28,6 +29,7 @@ const navItems = [
   { text: "Inventario", to: "/inventario", icon: <Inventory2Icon /> },
   { text: "Clientes", to: "/clientes", icon: <PersonAddAlt1Icon /> },
   { text: "Ventas a crédito", to: "/ventas", icon: <PointOfSaleIcon /> },
+  { text: "Ruta de cobro", to: "/rutas", icon: <RouteIcon /> },
   { text: "Reportes", to: "/reportes", icon: <AssessmentIcon /> },
   { text: "Usuarios", to: "/usuarios", icon: <PeopleIcon /> },
 ];

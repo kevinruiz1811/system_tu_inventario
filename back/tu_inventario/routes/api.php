@@ -15,6 +15,7 @@ use App\Http\Controllers\ProductoController;
 use App\Http\Controllers\VentaController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\RutaController;
 
 // Health check público (sin auth) para monitoreo y diagnóstico en prod.
 Route::get('/health', [HealthController::class, 'index']);
@@ -71,6 +72,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/ventas/{id}', [VentaController::class, 'show']);
     Route::put('/ventas/{id}', [VentaController::class, 'update']);
     Route::delete('/ventas/{id}', [VentaController::class, 'destroy']);
+
+    //Ruta de cobro
+    Route::get('/rutas', [RutaController::class, 'index']);
 
     // Abonos (siempre en el contexto de una venta)
     Route::post('/ventas/{venta}/abonos', [AbonoController::class, 'store']);
